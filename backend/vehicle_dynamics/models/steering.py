@@ -227,22 +227,21 @@ def _rotate(vector, axis, phi):
     return _add(_add(_mul(vector, cosine), _mul(_cross(axis, vector), sine)), _mul(axis, _dot(axis, vector) * (1 - cosine)))
 
 
-def _solve_side(design, side, q):
-    geometry = design[side]
-    side_sign = -1 if side == "left" else 1
-    axis = _sub(geometry["axisLower"], geometry["axisUpper"])
+def fixed_axis_link_pose(upper, lower, tie_inner, tie_outer, side, q):
+    """Neutral-connected circular tie-rod closure, including the whole rack interval."""
+    axis = _sub(lower, upper)
     axis_length = _norm(axis)
     if axis_length <= MIN_LENGTH_MM:
         return {"ok": False, "reason": f"{side}: steering axis points coincide or are too close for numerical resolution."}
     k = _mul(axis, 1 / axis_length)
-    r = _sub(geometry["tieOuter"], geometry["axisUpper"])
+    r = _sub(tie_outer, upper)
     v = _sub(r, _mul(k, _dot(k, r)))
     w, rho = _cross(k, v), _norm(v)
     if rho <= MIN_LENGTH_MM:
         return {"ok": False, "reason": f"{side}: outer tie joint lies on the steering axis; it cannot define steering rotation."}
-    center = _add(geometry["axisUpper"], _mul(k, _dot(k, r)))
-    d0 = _sub(center, geometry["tieInner"])
-    tie_length = _norm(_sub(geometry["tieOuter"], geometry["tieInner"]))
+    center = _add(upper, _mul(k, _dot(k, r)))
+    d0 = _sub(center, tie_inner)
+    tie_length = _norm(_sub(tie_outer, tie_inner))
     if tie_length <= MIN_LENGTH_MM:
         return {"ok": False, "reason": f"{side}: tie-rod reference length is zero or below numerical resolution."}
     a0, b0 = _dot(d0, v), _dot(d0, w)
@@ -267,12 +266,24 @@ def _solve_side(design, side, q):
     theta = math.acos(max(-1, min(1, cq / rq)))
     alpha_change = math.atan2(a * bq - b * aq, a * aq + b * bq)
     phi = 0 if q == 0 else alpha_change - _sign(b0) * (theta - theta0)
-    outer = _add(geometry["axisUpper"], _rotate(r, k, phi))
-    inner = _add(geometry["tieInner"], [0, q, 0])
+    outer = _add(upper, _rotate(r, k, phi))
+    inner = _add(tie_inner, [0, q, 0])
     residual = _norm(_sub(outer, inner)) - tie_length
     closure_tolerance = STEERING_NUMERICS["closureAbsoluteToleranceMm"] + STEERING_NUMERICS["closureRelativeTolerance"] * max(tie_length, rho)
     if not _finite(residual) or abs(residual) > closure_tolerance:
         return {"ok": False, "reason": f"{side}: linkage closure residual exceeds numerical tolerance."}
+    return {"ok": True, "axis": k, "angle": phi, "outer": outer, "inner": inner,
+            "tieLength": tie_length, "residual": residual}
+
+
+def _solve_side(design, side, q):
+    geometry = design[side]
+    side_sign = -1 if side == "left" else 1
+    closure = fixed_axis_link_pose(geometry["axisUpper"], geometry["axisLower"],
+                                   geometry["tieInner"], geometry["tieOuter"], side, q)
+    if not closure["ok"]:
+        return closure
+    k, phi = closure["axis"], closure["angle"]
     reference_heading = -side_sign * geometry["staticToeDeg"] * RAD
     camber = geometry["staticCamberDeg"] * RAD
     reference_spindle = [-side_sign * math.sin(reference_heading) * math.cos(camber), side_sign * math.cos(reference_heading) * math.cos(camber), math.sin(camber)]
@@ -285,9 +296,9 @@ def _solve_side(design, side, q):
         "ok": True, "headingDeg": heading, "toeInDeg": toe_in,
         "deltaToeInDeg": _clean_zero(toe_in - geometry["staticToeDeg"]),
         "camberDeg": _clean_zero(math.atan2(spindle[2], math.hypot(spindle[0], spindle[1])) * DEG),
-        "rotationDeg": _clean_zero(phi * DEG), "outer": outer, "inner": inner,
+        "rotationDeg": _clean_zero(phi * DEG), "outer": closure["outer"], "inner": closure["inner"],
         "wheelCenter": _add(geometry["axisUpper"], _rotate(_sub([0, side_sign * design["frontTrack"] / 2, geometry["wheelCenterZ"]], geometry["axisUpper"]), k, phi)),
-        "spindle": spindle, "tieLength": tie_length, "residual": residual,
+        "spindle": spindle, "tieLength": closure["tieLength"], "residual": closure["residual"],
     }
 
 

@@ -1,4 +1,4 @@
-import { clone, validateDesign, hardpointLabel, newHeaveTravel, newInterferenceSettings } from './model.js?v=0.2.12';
+import { clone, validateDesign, hardpointLabel, newHeaveTravel, newInterferenceSettings } from './model.js?v=0.4.0';
 import { COORDINATE_SYSTEM, HARDPOINT_FRAME, LENGTH_UNIT, legacyToSAE } from './coordinates.js';
 
 /** Pure, non-mutating import boundary. Never infer axes from coordinate signs. */

@@ -1,19 +1,19 @@
 import { mirrorPoint, toDisplay } from './coordinates.js';
-import {linkPairs,isMoving,hardpointLabel} from './model.js?v=0.2.12';
+import {linkPairs,isMoving,hardpointLabel} from './model.js?v=0.4.0';
 import {add,sub,scale,unit,cross,rotate} from './solver.js?v=0.2.12';
 import {arbPreviewGeometry} from './arb.js?v=0.2.7';
 import {OBSTACLE_TYPES,obstacleMesh} from './obstacles.js?v=0.2.5';
 import {memberSegmentId} from './interference.js?v=0.2.12';
 import {tireTreadGeometry} from './tire-geometry.js?v=0.2.12';
 import {axlePointToFront} from './coordinate-frames.js?v=0.2.11';
-import {steeringAxisGeometry} from './steering-axis.js?v=0.2.13';
+import {steeringAxisGeometry} from './steering-axis.js?v=0.4.0';
 
 /** Build display positions in the front-axle frame without altering local solver data. */
 export function suspensionPreviewGeometry(a,diameter,motion,context) {
   const {activeAxle,wheelbase}=context;
   const toFront=point=>axlePointToFront(point,activeAxle,wheelbase);
-  const corners=[-1,1].map(side=>{
-    const solved=motion?.ok?(side===-1?motion.left:motion.right):null;
+  const corners=[-1,1].filter(side => !context.pythonPose || (side===-1?motion?.left:motion?.right)?.ok !== false).map(side=>{
+    const solved=motion?.ok||context.pythonPose?(side===-1?motion?.left:motion?.right):null;
     const local=solved?.points||Object.fromEntries(Object.entries(a.hardpoints).map(([key,value])=>[key,side===-1?value:mirrorPoint(value)]));
     const points=Object.fromEntries(Object.entries(local).map(([key,value])=>[key,toFront(value)]));
     // Translation changes positions, never the wheel-axis direction or rotation.
@@ -22,6 +22,9 @@ export function suspensionPreviewGeometry(a,diameter,motion,context) {
   });
   const localArb=arbPreviewGeometry(a.antiRollBar);
   const dynamicArb=motion?.ok&&motion.left?.arb?.available&&motion.right?.arb?.available;
+  if(context.pythonPose && motion && (!motion.ok || motion.left?.arb?.setupGeometryUnavailable || motion.right?.arb?.setupGeometryUnavailable)){
+    localArb.points=[];localArb.segments=[];
+  }
   if(dynamicArb) {
     const left=motion.left.arb,right=motion.right.arb;
     localArb.points=localArb.points.map(item=>{

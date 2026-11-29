@@ -1,9 +1,9 @@
-import {createKinematicsDashboard} from './kinematics-dashboard.js?v=0.3.0';
-import { importDesign, readLibrary, STORAGE } from './migration.js?v=0.3.0';
-import {newDesign,preset,clone,TOPOLOGIES,title,normalizeAxle,generatePoints,changeDimensions,validateDesign,isMoving,hardpointLabel,TIRE_TREAD_WIDTH_MAX,ACTUATION_ATTACHMENTS,getActuationAttachment} from './model.js?v=0.3.0';
+import {createKinematicsDashboard} from './kinematics-dashboard.js?v=0.4.0';
+import { importDesign, readLibrary, STORAGE } from './migration.js?v=0.4.0';
+import {newDesign,preset,clone,TOPOLOGIES,title,normalizeAxle,generatePoints,changeDimensions,validateDesign,isMoving,hardpointLabel,TIRE_TREAD_WIDTH_MAX,ACTUATION_ATTACHMENTS,getActuationAttachment} from './model.js?v=0.4.0';
 import {solveAxle} from './solver.js?v=0.2.12';
-import {SuspensionViewer} from './viewer.js?v=0.3.0';
-import {steeringAxisGeometry} from './steering-axis.js?v=0.2.13';
+import {SuspensionViewer} from './viewer.js?v=0.4.0';
+import {steeringAxisGeometry} from './steering-axis.js?v=0.4.0';
 import {evaluateHardpointEdits} from './hardpoint-edits.js?v=0.2.12';
 import {axlePointToFront,frontPointToAxle} from './coordinate-frames.js?v=0.2.11';
 import {ARB_POINTS,newAntiRollBar,arbComplete,arbPreviewGeometry} from './arb.js?v=0.2.7';
@@ -124,12 +124,16 @@ function update() {
   const heaveCurrent=!errors.length&&!invalidField&&Number.isFinite(linkOD)&&linkOD>0?evaluateHeavePosition({axle:a,design,activeAxle:active,travel:heavePosition}):null;
   const result=pythonPreview?dashboardPose:(heavePreviewActive&&heaveCurrent?.ok?heaveCurrent.solved:kinematicResult);
   const highlightSegments=!dashboardPose&&heavePreviewActive&&heaveCurrent?.ok?new Set(heaveCurrent.contacts.flatMap(item=>item.memberIds)):new Set();
-  const axis=steeringAxisGeometry(a.topology,result?.ok?result.left.points:a.hardpoints),axisShown=$('show-steering-axis').checked;
+  const visibleCorner = result?.left?.ok ? result.left : result?.right?.ok ? result.right : null;
+  const axis = pythonPreview && result && !visibleCorner
+    ? {available:false,reason:'Steering axis unavailable at this sample. Both corner poses failed.'}
+    : steeringAxisGeometry(a.topology, (pythonPreview || result?.ok) && visibleCorner ? visibleCorner.points : a.hardpoints);
+  const axisShown=$('show-steering-axis').checked;
   viewer.showSteeringAxis=axisShown;
-  viewer.update(a,design.wheelDiameter,result,{obstacles:design.obstacles||{},activeAxle:active,wheelbase:design.wheelbase,linkOD,highlightSegments});
+  viewer.update(a,design.wheelDiameter,result,{pythonPose:pythonPreview,obstacles:design.obstacles||{},activeAxle:active,wheelbase:design.wheelbase,linkOD,highlightSegments});
   $('show-steering-axis').disabled=!axis.available;
   $('steering-axis-legend').hidden=!axis.available||!axisShown;
-  $('steering-axis-note').textContent=!axis.available?axis.reason:`${axisShown?'Dashed steering axis':'Steering axis hidden'}: ${axis.definition}.${a.topology==='macpherson'?' The strut shaft is shown separately and can have a different direction.':''} The axis follows the current joints; wheels use the full 3D upright rotation.${result&&!result.ok?' Motion unavailable; showing the static reference.':''}`;
+  $('steering-axis-note').textContent=!axis.available?axis.reason:`${axisShown?'Dashed steering axis':'Steering axis hidden'}: ${axis.definition}.${a.topology==='macpherson'?' The strut shaft is shown separately and can have a different direction.':''} The axis follows the current joints; wheels use the full 3D upright rotation.${result&&!result.ok?(pythonPreview?' Unsolved corners are hidden.':' Motion unavailable; showing the static reference.'):''}`;
   $('interference-legend').hidden=!highlightSegments.size;
   $('run-heave-check').disabled=errors.length>0||invalidField||!Number.isFinite(linkOD)||linkOD<=0;
   $('fit-all').setAttribute('aria-pressed',String(viewer.fitMode));if(viewer.fitMode)document.querySelectorAll('[data-view]').forEach(button=>button.setAttribute('aria-pressed','false'));
@@ -143,7 +147,7 @@ function update() {
   if(pythonPreview&&!invalidField) {
     const notes=[];
     if(!dashboardPose)notes.push('Static reference. Run the Python sweep to calculate and inspect motion.');
-    else if(!dashboardPose.ok)notes.push('This axle has an unsolved corner at the selected sample. Showing the static reference.');
+    else if(!dashboardPose.ok)notes.push('Only solved corners are drawn at this sample. See the joint and travel diagnostics below.');
     else {
       if(dashboardPose.left.alignmentReference==='nominal-zero-static-alignment')notes.push('Static alignment is unknown: wheel circles use a nominal zero-alignment spindle for illustration. Alignment and contact-dependent graphs are unavailable.');
       if(!dashboardPose.left.actuator.ok||!dashboardPose.right.actuator.ok)notes.push('Unresolved actuator geometry is hidden. Enter the rocker axis or review the reported closure failure.');
@@ -165,6 +169,9 @@ function update() {
   if(arbSolved) {
     $('arb-viewer-note').textContent='U-bar ARB · solved rigid arms and drop links at the selected Python sweep position. Shaft twist is geometric; no stiffness or forces are inferred.';
     $('arb-legend').innerHTML='<i class="arb"></i> U-bar ARB (solved)';
+  } else if(pythonPreview && dashboardPose && (!dashboardPose.ok || dashboardPose.left.arb?.setupGeometryUnavailable || dashboardPose.right.arb?.setupGeometryUnavailable)) {
+    $('arb-legend').hidden=true;
+    $('arb-viewer-note').textContent='The U-bar geometry is unresolved at this setup or travel position.';
   } else $('arb-legend').innerHTML='<i class="arb"></i> U-bar ARB (static)';
   let hasVisibleObstacle=false;
   for(const {key,label} of OBSTACLE_TYPES) {
@@ -181,7 +188,7 @@ function update() {
   $('bump-value').textContent=`${bump} mm`;$('steer-value').textContent=`${rack} mm`;$('heave-position-value').textContent=`${heavePosition.toFixed(1)} mm`;
   if(invalidField) $('solver-results').innerHTML=`<p class="solver-status error">${escape(inputIssue)} The preview shows static geometry from the last accepted values.</p>`;
   else if(errors.length) $('solver-results').innerHTML=`<p class="solver-status error">${errors.map(escape).join('<br>')}</p>`;
-  else if(!result?.ok) $('solver-results').innerHTML=`<p class="solver-status error">${escape(result?.left?.reason||result?.right?.reason||(pythonPreview?'Run the Python sweep to inspect a calculated position.':'No nearby assembly solution.'))} Showing static geometry.</p>`;
+  else if(!result?.ok) $('solver-results').innerHTML=`<p class="solver-status error">${escape(result?.left?.reason||result?.right?.reason||(pythonPreview?'Run the Python sweep to inspect a calculated position.':'No nearby assembly solution.'))} ${pythonPreview&&dashboardPose?'Only solved corners are shown.':'Showing static geometry.'}</p>`;
   else $('solver-results').innerHTML=`<div class="solver-metrics"><span>Left Δ camber <strong>${result.left.camber.toFixed(2)}°</strong></span><span>Left Δ toe-in <strong>${result.left.toe.toFixed(2)}°</strong></span><span>Right Δ toe-in <strong>${result.right.toe.toFixed(2)}°</strong></span><span>Left / right steer <strong>${result.left.steer.toFixed(2)}° / ${result.right.steer.toFixed(2)}°</strong></span><span>Left damper compression <strong>${(result.left.compression===null?'Unavailable':result.left.compression.toFixed(2))} mm</strong></span></div><p class="solver-status">● Position solved · maximum constraint residual ${Math.max(result.left.error,result.right.error).toFixed(5)} mm</p>`;
   renderHeaveStatus(errors,heaveCurrent,inputIssue);
   $('save').disabled=!storageReadable||errors.length>0||invalidField;$('export').disabled=errors.length>0||invalidField;

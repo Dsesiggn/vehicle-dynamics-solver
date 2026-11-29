@@ -49,7 +49,11 @@ Heave, pitch and roll prescribe wheel-center travel with the chassis fixed; stee
 
 The dashboard includes camber/toe and their gains, damper displacement and instantaneous `dc/db`, spatial roll/pitch centers, roll-axis inclination, physical steering-axis geometry, track/wheelbase and hardpoint trajectories, and nominal Ackermann comparisons. Additional inputs enable geometric anti-dive/squat/lift and a declared straight transverse U-bar's arm angles, twist and sensitivities. Use **All graph families** or a specific family to inspect the full channel set; the default performance dashboard focuses on 18 plot groups. CSV contains every channel with units, null gaps and metadata. One horizontal channel selector supports cross-plots such as lateral roll-center position against height.
 
-Per-axle ARB motion requires its three geometry points, an explicitly selected straight transverse shaft model and its pickup carrier. A complete bearing must lie on the shaft. The legacy static preview remains available without these choices. Five-link virtual steering-axis caster/KPI/trail/scrub and force/compliance outputs are explicitly unavailable; no physical axis or force equilibrium is guessed.
+Per-axle ARB motion requires its three geometry points, an explicitly selected straight transverse shaft model and its pickup carrier. A complete bearing must lie on the shaft. The legacy static preview remains available without these choices.
+
+**Bump + rack** sweeps prescribe a signed rack displacement per mm of upward wheel bump. In the Steering graph family, each steered topology exposes two instantaneous rack-response axes. One holds wheel-center height and the other holds installed damper length. Selected-sample diagnostics identify failed corners, travel limits and constraint residuals. The Alignment family offers both spindle inclination and front-view camber for comparisons at steer. [Travel, angle and steering definitions](docs/KINEMATICS-REACHABILITY.md)
+
+Under **Explore kinematics → Camber shim setup**, select the axle and enable its keyed upper outboard ball-joint block. Enter the reference and fitted stack thicknesses in mm and the left block-to-upright face normal in SAE axes. Enter alignment measured with the reference stack for absolute camber and toe. The setup holds the lower wishbone angle and centered rack, preserves both upper arm leg lengths and installed tie-rod length, and uses the fitted assembly as the neutral pose for travel. [Shim derivation and verification](docs/KINEMATICS-SHIM.md)
 
 Read the [governing equations and rig conventions](docs/KINEMATICS-DASHBOARD.md), [rigid-pose derivation](docs/KINEMATICS-SOLVER.md), [reference comparisons](docs/KINEMATICS-REFERENCE-REVIEW.md), [channel coverage](docs/KINEMATICS-CHANNELS.md), [anti-effects](docs/KINEMATICS-ANTI-EFFECTS.md), and [U-bar model](docs/KINEMATICS-ARB.md). Software verification is distinct from measured-vehicle validation. No current OptimumKinematics equivalence is claimed.
 
@@ -199,4 +203,4 @@ The six supplied vehicle dynamics books are cataloged in [the reference library]
 
 ## Next development milestones
 
-Validate against measured suspension motion and independent reference data; extend virtual steering-axis outputs for five-link geometry and explicitly oriented independent-link pickups; then connect tire, spring, damper, mass/inertia and load models through explicit contracts.
+Correlate suspension motion against surveyed rig data, model explicitly oriented independent-link pickups, and connect tire, spring, damper, mass/inertia and load models through explicit contracts.

@@ -1,10 +1,42 @@
-import {newKinematicsSettings, completeKinematicsSettings, validateKinematicsSettings} from './kinematics-settings.js?v=0.3.0';
-import {createKinematicsSweepLoader} from './kinematics-api.js?v=0.3.0';
-import {renderKinematicsChart, exportKinematicsCsv, formatKinematicsValue} from './kinematics-charts.js?v=0.3.0';
+import {completeKinematicsSettings, validateKinematicsSettings} from './kinematics-settings.js?v=0.4.0';
+import {createKinematicsSweepLoader} from './kinematics-api.js?v=0.4.0';
+import {renderKinematicsChart, exportKinematicsCsv, formatKinematicsValue} from './kinematics-charts.js?v=0.4.0';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const finite = value => typeof value === 'number' && Number.isFinite(value);
+function formatPathDiagnostics(row, setup = {}) {
+  const command = c => c ? `bump ${formatKinematicsValue(c.bumpMm)} mm, rack ${formatKinematicsValue(c.rackMm)} mm` : 'none';
+  const summaries = [], detail = [];
+  for (const [axle, pair] of Object.entries(row.poses)) {
+    if (setup[axle]?.enabled) {
+      const {ok, reason, diagnostics = {}} = setup[axle];
+      const notes = [ok ? 'shim fitted' : `shim setup failed · ${reason}`];
+      if (finite(diagnostics.thicknessChangeMm)) notes.push(`stack change ${formatKinematicsValue(diagnostics.thicknessChangeMm)} mm`);
+      if (finite(diagnostics.fittedCamberDeg)) notes.push(`fitted camber ${formatKinematicsValue(diagnostics.fittedCamberDeg)}°`);
+      if (finite(diagnostics.fittedToeInDeg)) notes.push(`fitted toe-in ${formatKinematicsValue(diagnostics.fittedToeInDeg)}°`);
+      if (finite(diagnostics.lastAcceptedThicknessChangeMm)) notes.push(`last accepted stack change ${formatKinematicsValue(diagnostics.lastAcceptedThicknessChangeMm)} mm`);
+      summaries.push(`<p><strong>${escape(axle)} axle</strong> · ${escape(notes.join(' · '))}</p>`);
+    }
+    for (const side of ['left','right']) {
+      const pose = pair[side], diagnostic = pose.diagnostics ?? {};
+      const label = `${axle} ${side}`;
+      if (!pose.ok) {
+        const commands = diagnostic.failedCommand ? ` Last accepted: ${command(diagnostic.lastAcceptedCommand)}. First unresolved: ${command(diagnostic.failedCommand)}.` : '';
+        const constraint = diagnostic.failedConstraint ? ` · ${diagnostic.failedConstraint}` : '';
+        summaries.push(`<p class="error"><strong>${escape(label + constraint)}</strong> · ${escape(pose.reason + commands)}</p>`);
+      }
+      const residuals = Object.entries(diagnostic.constraintResidualsMm ?? {});
+      if (residuals.length || diagnostic.dependentConstraints?.length) {
+        const dependent = diagnostic.dependentConstraints?.length ? `<p>Dependent constraints · ${escape(diagnostic.dependentConstraints.join(', '))}</p>` : '';
+        detail.push(`<h5>${escape(label)}</h5>${dependent}<dl>${residuals.map(([name,value]) => `<dt>${escape(name)}</dt><dd>${escape(formatKinematicsValue(value))} mm</dd>`).join('')}</dl>`);
+      }
+    }
+  }
+  if (detail.length) summaries.push(`<details><summary>Joint and driver residuals</summary>${detail.join('')}</details>`);
+  return summaries.join('');
+}
 const MODES = {
+  combined:{label:'Bump + rack',unit:'mm',limit:100,description:'Sweep upward wheel bump while moving each steered rack by the entered gain times bump. Both commands pass through zero together.'},
   heave:{label:'Heave',unit:'mm',limit:100,description:'Equal wheel-center travel at all four corners. Positive travel moves the wheels upward relative to the fixed chassis.'},
   pitch:{label:'Pitch',unit:'deg',limit:10,description:'Prescribed wheel travel varies with longitudinal distance from the entered rig reference X. Positive input commands front rebound and rear bump about that reference (body-equivalent nose-up). The chassis stays fixed.'},
   roll:{label:'Roll',unit:'deg',limit:10,description:'Prescribed wheel travel varies with lateral distance from the entered rig reference Y. Positive input commands right bump and left rebound about that reference (body-equivalent right-side-down). The chassis stays fixed.'},
@@ -26,6 +58,7 @@ export function createKinematicsDashboard(container, {getDesign,onSettingsChange
   container.classList.add('kinematics-dashboard');
   const initial = getDesign();
   const ranges = {
+    combined:{min:-10,max:10,samples:41,rackPerBump:null},
     heave:{min:-(initial?.heaveTravel?.rebound ?? 25.4),max:initial?.heaveTravel?.compression ?? 25.4,samples:41},
     pitch:{min:-1.5,max:1.5,samples:41},roll:{min:-1.5,max:1.5,samples:41},steering:{min:-15,max:15,samples:41},
   };
@@ -36,19 +69,27 @@ export function createKinematicsDashboard(container, {getDesign,onSettingsChange
   container.innerHTML=`
     <header class="kinematics-intro"><div><p class="kinematics-eyebrow">SUSPENSION ANALYSIS</p><h2>Explore kinematics</h2><p>Follow the geometry through travel. Compare four corners, inspect a pose, and export the calculated channels.</p></div><span class="kinematics-engine-badge" data-kin-status="idle">Python engine</span></header>
     <div class="kinematics-setup-grid">
-      <section class="kinematics-controls" aria-labelledby="kinematics-motion-title"><div class="kinematics-card-title"><span class="kinematics-step">01</span><div><h3 id="kinematics-motion-title">Define a sweep</h3><p>One input, both axles.</p></div></div>
+      <section class="kinematics-controls" aria-labelledby="kinematics-motion-title"><div class="kinematics-card-title"><span class="kinematics-step">01</span><div><h3 id="kinematics-motion-title">Define a sweep</h3><p>Prescribed wheel-center travel and rack displacement.</p></div></div>
         <div class="kinematics-modes" role="group" aria-label="Kinematic motion mode">${Object.entries(MODES).map(([key,item])=>`<button type="button" data-kin-mode="${key}" aria-pressed="${key===mode}">${item.label}</button>`).join('')}</div>
         <p id="kinematics-mode-description" class="kinematics-help"></p>
         <div class="kinematics-range-fields">${input('kinematics-min','From',{unit:'mm',min:-100,max:100,placeholder:'Minimum'})}${input('kinematics-max','To',{unit:'mm',min:-100,max:100,placeholder:'Maximum'})}${input('kinematics-samples','Samples',{min:3,max:81,step:1,placeholder:'3–81'})}</div>
+        <div id="kinematics-combined" hidden>${input('kinematics-rack-gain','Rack travel per mm of bump',{unit:'mm/mm',placeholder:'Enter gain'})}</div>
         <div id="kinematics-reference" class="kinematics-reference"><div class="kinematics-subheading"><h4>Rig reference</h4><span>Front-origin coordinates</span></div><div class="kinematics-reference-fields">${input('kinematics-reference-x','Reference X',{unit:'mm',min:-20000,max:20000,setting:'reference.x'})}${input('kinematics-reference-y','Reference Y',{unit:'mm',min:-20000,max:20000,setting:'reference.y'})}</div><div class="kinematics-inline-actions"><button type="button" data-kin-action="front-datum">Use front datum [0, 0]</button><button type="button" data-kin-action="middle-datum">Use mid-wheelbase datum</button></div><p class="kinematics-help">Pitch needs X; roll needs Y. This is a prescribed travel reference, not an inferred CG or roll center.</p></div>
         <div class="kinematics-run-row"><button type="button" id="kinematics-run" class="kinematics-primary">Run sweep <span aria-hidden="true">→</span></button><button type="button" id="kinematics-cancel" hidden>Cancel</button></div>
         <p id="kinematics-readiness" class="kinematics-help"></p>
       </section>
       <section class="kinematics-inputs" aria-labelledby="kinematics-geometry-title"><div class="kinematics-card-title"><span class="kinematics-step">02</span><div><h3 id="kinematics-geometry-title">Complete the model inputs</h3><p>Unknown measurements remain blank.</p></div><label class="kinematics-axle-label"><span class="kinematics-sr-only">Model input axle</span><select id="kinematics-input-axle" data-kinematics-input="true"><option value="front">Front axle</option><option value="rear">Rear axle</option></select></label></div>
         <div class="kinematics-alignment-fields">${input('kinematics-camber','Static camber',{unit:'deg',min:-45,max:45,setting:'staticCamberDeg'})}${input('kinematics-toe','Static toe-in',{unit:'deg',min:-45,max:45,setting:'staticToeInDeg'})}</div>
-        <div class="kinematics-inline-actions"><button type="button" data-kin-action="zero-alignment">Set both alignment values to 0°</button></div><p class="kinematics-help">Camber: top outward is positive. Toe-in: inward is positive. These values describe the entered static assembly and mirror across the axle.</p>
+        <div class="kinematics-inline-actions"><button type="button" data-kin-action="zero-alignment">Set both alignment values to 0°</button></div><p class="kinematics-help">Camber: top outward is positive. Toe-in: inward is positive. Enter the alignment measured with the reference shim stack. Both sides use mirrored geometry.</p>
         <div class="kinematics-subheading"><h4>Rocker axis direction</h4><span>Through the entered rocker pivot</span></div><div class="kinematics-axis-fields">${['X','Y','Z'].map((axis,index)=>input(`kinematics-axis-${index}`,axis,{min:-10000,max:10000,setting:`rockerAxis.${index}`})).join('')}</div>
         <div class="kinematics-inline-actions"><button type="button" data-kin-action="longitudinal-axis">Set longitudinal axis [1, 0, 0]</button></div><p id="kinematics-axis-help" class="kinematics-help"></p>
+        <details class="kinematics-extra-inputs"><summary>Camber shim setup</summary>
+          <label><input id="kinematics-shim-enabled" type="checkbox" data-kinematics-input="true"> Fit an upper outboard camber shim</label>
+          <p class="kinematics-help">Double wishbone with a keyed upper ball-joint block. The rack stays centered and the lower arm stays at its reference angle. Upright-mounted actuator and U-bar pickups belong to the main upright. Enter the stack that matches the hardpoints and the stack to fit.</p>
+          <div class="kinematics-reference-fields">${input('kinematics-shim-ref','Reference stack',{unit:'mm',min:0,setting:'camberShim.referenceThicknessMm'})}${input('kinematics-shim-target','Fitted stack',{unit:'mm',min:0,setting:'camberShim.fittedThicknessMm'})}</div>
+          <h4>Left shim face normal · block toward main upright</h4><div class="kinematics-axis-fields">${['X','Y','Z'].map((axis,i)=>input('kinematics-shim-normal-'+i,'Normal '+axis,{setting:'camberShim.faceNormal.'+i})).join('')}</div>
+        </details>
+        <details class="kinematics-extra-inputs"><summary>Measured damper travel limits</summary><div class="kinematics-reference-fields">${input('kinematics-damper-min','Compressed eye-to-eye length',{unit:'mm',min:0,setting:'damperMinLengthMm'})}${input('kinematics-damper-max','Extended eye-to-eye length',{unit:'mm',min:0,setting:'damperMaxLengthMm'})}</div><p class="kinematics-help">Enter either measured stop for the selected axle. Explore Kinematics checks it along the path from the reference assembly.</p></details>
         <details class="kinematics-extra-inputs"><summary>Anti-effects & U-bar model inputs</summary>
           <h4>Vehicle-wide nominal force reference</h4><div class="kinematics-reference-fields">${input('kinematics-cg-height','CG height above static ground',{unit:'mm',min:0.001,max:10000,setting:'forceReference.cgHeightMm'})}${input('kinematics-brake-share','Front braking force fraction',{min:0,max:1,setting:'forceReference.frontBrakeFraction'})}${input('kinematics-drive-share','Front drive force fraction',{min:0,max:1,setting:'forceReference.frontDriveFraction'})}</div>
           <p class="kinematics-help">Fractions range from 0 to 1; rear uses the complement. The nominal wheelbase/CG-height reference stays fixed through the rig sweep. Equal left/right longitudinal force split; no predicted body pitch.</p>
@@ -59,12 +100,12 @@ export function createKinematicsDashboard(container, {getDesign,onSettingsChange
       </section>
     </div>
     <div id="kinematics-status" class="kinematics-status" role="status" aria-live="polite"></div>
-    <section class="kinematics-inspection" aria-label="Selected suspension position"><div class="kinematics-selection"><div><p class="kinematics-eyebrow">SELECTED POSITION</p><h3 id="kinematics-position-title">No sweep calculated</h3></div><div class="kinematics-position-controls"><button type="button" id="kinematics-previous" aria-label="Previous calculated sample">‹</button><label for="kinematics-position" class="kinematics-sr-only">Calculated sample index</label><input type="range" id="kinematics-position" data-kinematics-input="true" min="0" max="0" step="1" value="0" disabled><button type="button" id="kinematics-next" aria-label="Next calculated sample">›</button></div><span id="kinematics-position-count">—</span></div><div id="kinematics-preview-host"></div><div id="kinematics-selected-summary" class="kinematics-selected-summary"></div><details id="kinematics-unavailable-details" class="kinematics-unavailable" hidden><summary id="kinematics-unavailable-title"></summary><ul id="kinematics-unavailable-list"></ul></details></section>
+    <section class="kinematics-inspection" aria-label="Selected suspension position"><div class="kinematics-selection"><div><p class="kinematics-eyebrow">SELECTED POSITION</p><h3 id="kinematics-position-title">No sweep calculated</h3></div><div class="kinematics-position-controls"><button type="button" id="kinematics-previous" aria-label="Previous calculated sample">‹</button><label for="kinematics-position" class="kinematics-sr-only">Calculated sample index</label><input type="range" id="kinematics-position" data-kinematics-input="true" min="0" max="0" step="1" value="0" disabled><button type="button" id="kinematics-next" aria-label="Next calculated sample">›</button></div><span id="kinematics-position-count">—</span></div><div id="kinematics-preview-host"></div><div id="kinematics-selected-summary" class="kinematics-selected-summary"></div><div id="kinematics-path-status" class="kinematics-path-status"></div><details id="kinematics-unavailable-details" class="kinematics-unavailable" hidden><summary id="kinematics-unavailable-title"></summary><ul id="kinematics-unavailable-list"></ul></details></section>
     <section class="kinematics-results" aria-labelledby="kinematics-results-title"><div class="kinematics-results-heading"><div><p class="kinematics-eyebrow">PERFORMANCE CHANNELS</p><h3 id="kinematics-results-title">Kinematic performance</h3><p id="kinematics-chart-count">Solved samples will appear here.</p></div><button type="button" id="kinematics-export" disabled>Export results CSV <span aria-hidden="true">↗</span></button></div>
       <div class="kinematics-filters"><label>Show<select id="kinematics-group" data-kinematics-input="true"><option value="overview">Performance dashboard</option><option value="all">All graph families</option>${GROUPS.map(group=>`<option value="${group}">${group}</option>`).join('')}</select></label><label>Axles<select id="kinematics-filter-axle" data-kinematics-input="true"><option value="all">Both axles</option><option value="front">Front</option><option value="rear">Rear</option></select></label><label>Sides<select id="kinematics-filter-side" data-kinematics-input="true"><option value="all">Both sides</option><option value="left">Left</option><option value="right">Right</option></select></label><label class="kinematics-x-axis">Horizontal axis<select id="kinematics-x-axis" data-kinematics-input="true"><option value="input">Sweep input</option></select></label></div>
       <div id="kinematics-chart-grid" class="kinematics-chart-grid"></div>
     </section>
-    <details class="kinematics-coverage"><summary><span>Channel coverage, definitions & model limits</span><span aria-hidden="true">+</span></summary><p>Coverage follows documented kinematic channel families. This is not a claim of all-channel or accuracy equivalence with OptimumKinematics. Missing geometry and singular constructions are reported as unavailable.</p><div id="kinematics-coverage-list"></div><div id="kinematics-assumptions"></div><a href="docs/KINEMATICS-CHANNELS.md" target="_blank" rel="noopener">Read the channel definitions and source comparison ↗</a></details>`;
+    <details class="kinematics-coverage"><summary><span>Channel coverage, definitions & model limits</span><span aria-hidden="true">+</span></summary><p>Coverage follows documented kinematic channel families. This is not a claim of all-channel or accuracy equivalence with OptimumKinematics. Missing geometry and singular constructions are reported as unavailable.</p><div id="kinematics-coverage-list"></div><div id="kinematics-assumptions"></div><a href="docs/KINEMATICS-CHANNELS.md" target="_blank" rel="noopener">Read the channel definitions and source comparison ↗</a> · <a href="docs/KINEMATICS-REACHABILITY.md" target="_blank" rel="noopener">Travel limits and steering responses ↗</a> · <a href="docs/KINEMATICS-SHIM.md" target="_blank" rel="noopener">Camber shim model ↗</a></details>`;
   const $ = id => container.querySelector(`#${id}`);
   const discard=document.createElement('button');discard.type='button';discard.className='button subtle';discard.textContent='Discard unaccepted model inputs';discard.hidden=true;discard.dataset.kinAction='discard-inputs';
   $('kinematics-readiness').after(discard);
@@ -78,11 +119,15 @@ export function createKinematicsDashboard(container, {getDesign,onSettingsChange
       const key=element.dataset.kinSetting;
       const draft=inputDrafts.get(draftKey(key));
       if(draft){element.value=draft.value;element.setCustomValidity('Correct or discard this unaccepted model input.');element.setAttribute('aria-invalid','true');continue;}
-      const entered=key.startsWith('reference.')?value.reference[key.split('.')[1]]:key.startsWith('forceReference.')?value.forceReference[key.split('.')[1]]:key.startsWith('rockerAxis.')?axle.rockerAxis[Number(key.split('.')[1])]:axle[key];
+      const entered=key.startsWith('camberShim.faceNormal.')?axle.camberShim.faceNormal[Number(key.split('.')[2])]:key.startsWith('camberShim.')?axle.camberShim[key.split('.')[1]]:key.startsWith('reference.')?value.reference[key.split('.')[1]]:key.startsWith('forceReference.')?value.forceReference[key.split('.')[1]]:key.startsWith('rockerAxis.')?axle.rockerAxis[Number(key.split('.')[1])]:axle[key];
       element.value=entered ?? '';element.setCustomValidity('');element.removeAttribute('aria-invalid');
     }
     for(const element of container.querySelectorAll('[data-kin-choice]'))element.value=axle[element.dataset.kinChoice]??'';
     $('kinematics-input-axle').value=activeAxle;
+    const shimSwitch=$('kinematics-shim-enabled');
+    shimSwitch.checked=axle.camberShim.enabled;
+    shimSwitch.disabled=!shimSwitch.checked && design.axles[activeAxle].topology!=='double-wishbone';
+    for(const field of container.querySelectorAll('[data-kin-setting^="camberShim."]'))field.disabled=!shimSwitch.checked;
     const needsAxis=design.axles[activeAxle].topology!=='macpherson'&&design.axles[activeAxle].actuation!=='direct';
     for (const element of container.querySelectorAll('[data-kin-setting^="rockerAxis."],[data-kin-action="longitudinal-axis"]'))element.disabled=!needsAxis;
     $('kinematics-axis-help').textContent=needsAxis?'Enter any nonzero direction vector for the real bearing axis. Without it, wheel poses can solve but rocker motion and damper channels remain unavailable.':'This axle uses direct actuation or a strut, so a separate rocker axis is not used. Existing values are retained.';
@@ -95,6 +140,9 @@ export function createKinematicsDashboard(container, {getDesign,onSettingsChange
     $('kinematics-mode-description').textContent=item.description;
     for(const key of ['min','max']){const element=$(`kinematics-${key}`);element.value=range[key];element.min=-item.limit;element.max=item.limit;element.closest('label').querySelector('small').textContent=item.unit;element.setAttribute('aria-label',`${key==='min'?'From':'To'} in ${item.unit}`);}
     $('kinematics-samples').value=range.samples;
+    $('kinematics-combined').hidden=mode!=='combined';
+    $('kinematics-rack-gain').disabled=mode!=='combined';
+    $('kinematics-rack-gain').value=ranges.combined.rackPerBump??'';
     $('kinematics-reference').hidden=!['pitch','roll'].includes(mode);
     $('kinematics-reference-x').closest('label').classList.toggle('kinematics-field-required',mode==='pitch');
     $('kinematics-reference-y').closest('label').classList.toggle('kinematics-field-required',mode==='roll');
@@ -103,7 +151,6 @@ export function createKinematicsDashboard(container, {getDesign,onSettingsChange
     const errors=[];
     discard.hidden=!inputDrafts.size;
     if(inputDrafts.size)errors.push('Correct or discard unaccepted model inputs before saving or solving. Entries are retained across axle switches.');
-    if(!validDesign)errors.push('Correct the design or hardpoint inputs before running.');
     for(const element of container.querySelectorAll('input[type="number"]:not(:disabled)')){
       const optional=!!element.dataset.kinSetting;
       const invalid=!element.validity.valid||(!optional&&element.value==='');
@@ -115,8 +162,9 @@ export function createKinematicsDashboard(container, {getDesign,onSettingsChange
     if(!Number.isInteger(range.samples)||range.samples<3||range.samples>81)errors.push('Use 3–81 whole-number samples.');
     if(mode==='pitch'&&!finite(current.reference.x))errors.push('Enter a rig reference X for pitch, or select a datum.');
     if(mode==='roll'&&!finite(current.reference.y))errors.push('Enter a rig reference Y for roll, or select a datum.');
-    if(mode==='steering')for(const [name,axle] of Object.entries(getDesign().axles))if(axle.steered&&Math.max(Math.abs(range.min),Math.abs(range.max))>axle.rackTravel/2)errors.push(`The ${name} rack allows ±${formatKinematicsValue(axle.rackTravel/2)} mm.`);
-    errors.push(...validateKinematicsSettings(current));
+    if(mode==='steering'||mode==='combined')for(const [name,axle] of Object.entries(getDesign().axles))if(axle.steered&&Math.max(Math.abs(range.min),Math.abs(range.max))*Math.abs(mode==='combined'?range.rackPerBump:1)>axle.rackTravel/2)errors.push(`The ${name} rack allows ±${formatKinematicsValue(axle.rackTravel/2)} mm.`);
+    errors.push(...validateKinematicsSettings(current, getDesign().axles));
+    if(!validDesign)errors.push('Correct the design or hardpoint inputs before running.');
     $('kinematics-run').disabled=status==='loading'||errors.length>0;
     $('kinematics-readiness').textContent=errors[0]||'The sweep can run. Blank alignment or rocker-axis inputs leave their dependent channels unavailable.';
     $('kinematics-readiness').classList.toggle('error',errors.length>0);
@@ -139,11 +187,14 @@ export function createKinematicsDashboard(container, {getDesign,onSettingsChange
     $('kinematics-previous').disabled=!selected||selectedIndex===0;$('kinematics-next').disabled=!selected||selectedIndex===count-1;
     $('kinematics-position-title').textContent=selected?`${MODES[mode].label} ${formatKinematicsValue(selected.input)} ${MODES[mode].unit}`:'No sweep calculated';
     $('kinematics-position-count').textContent=selected?`Sample ${selectedIndex+1} / ${count}`:'—';
+    $('kinematics-path-status').replaceChildren();
     if(!selected){$('kinematics-selected-summary').innerHTML='';$('kinematics-unavailable-details').hidden=true;return;}
     const solved=Object.values(selected.poses).reduce((sum,pose)=>sum+Number(pose.left.ok)+Number(pose.right.ok),0);
     const resolved=Object.values(selected.values).filter(finite).length;
-    const cells=[['Solved corners',`${solved} / 4`],['Available channels',`${resolved} / ${data.channels.length}`],['Maximum closure residual',`${formatKinematicsValue(selected.diagnostics.maxResidualMm)}${finite(selected.diagnostics.maxResidualMm)?' mm':''}`],['Preview axle',`${activeAxle==='front'?'Front':'Rear'} · chassis-fixed`]];
+    const cells=[['Solved corners',`${solved} / 4`],['Available channels',`${resolved} / ${data.channels.length}`],['Maximum solved-corner residual',`${formatKinematicsValue(selected.diagnostics.maxResidualMm)}${finite(selected.diagnostics.maxResidualMm)?' mm':''}`],['Preview axle',`${activeAxle==='front'?'Front':'Rear'} · chassis-fixed`]];
     $('kinematics-selected-summary').innerHTML=cells.map(([label,value])=>`<div><span>${escape(label)}</span><strong>${escape(value)}</strong></div>`).join('');
+    const diagnosticText=formatPathDiagnostics(selected,data.setup);
+    $('kinematics-path-status').innerHTML=diagnosticText;
     const reasons=new Map();
     Object.values(selected.unavailable).forEach(reason=>reasons.set(reason,(reasons.get(reason)||0)+1));
     for(const [name,pose] of Object.entries(selected.poses))for(const side of ['left','right'])if(!pose[side].ok)reasons.set(`${name} ${side}: ${pose[side].reason}`,0);
@@ -167,7 +218,7 @@ export function createKinematicsDashboard(container, {getDesign,onSettingsChange
     // Preserve row positions when a cross-plot X is unavailable: null breaks the
     // path in the chart renderer rather than joining across the missing sample.
     const rows=xDefinition?data.rows.map(item=>({...item,input:item.values[xDefinition.id]})):data.rows;
-    grid.innerHTML=[...plots].map(([id,items])=>renderKinematicsChart({id,title:items[0].title,unit:items[0].unit,xLabel,rows,selectedIndex,series:items.map(item=>({id:item.id,label:item.label,color:COLORS[item.entity]||(item.entity.endsWith('.right')?COLORS['front.right']:COLORS['front.left']),dash:item.entity.endsWith('.right')?'6 3':''}))})).join('')||'<p class="kinematics-empty-filter">No channels match these filters.</p>';
+    grid.innerHTML=[...plots].map(([id,items])=>renderKinematicsChart({id,title:items[0].title,description:items[0].description,unit:items[0].unit,xLabel,rows,selectedIndex,series:items.map(item=>({id:item.id,label:item.label,color:COLORS[item.entity]||(item.entity.endsWith('.right')?COLORS['front.right']:COLORS['front.left']),dash:item.entity.endsWith('.right')?'6 3':''}))})).join('')||'<p class="kinematics-empty-filter">No channels match these filters.</p>';
     $('kinematics-chart-count').textContent=`${plots.size} graphs · ${channels.length} channels shown · ${data.rows.length} samples. Select a point or use the travel slider to inspect it.`;
   }
   function renderCoverage() {
@@ -204,6 +255,9 @@ export function createKinematicsDashboard(container, {getDesign,onSettingsChange
     if(['kinematics-min','kinematics-max','kinematics-samples'].includes(element.id)){
       const key=element.id.replace('kinematics-','');ranges[mode][key]=element.value===''?null:element.valueAsNumber;invalidate();return;
     }
+    if(element.id==='kinematics-rack-gain'){
+      ranges.combined.rackPerBump=element.value===''?null:element.valueAsNumber;invalidate();return;
+    }
     if(element.dataset.kinSetting){
       element.setCustomValidity('');
       const pendingKey=draftKey(element.dataset.kinSetting);
@@ -211,7 +265,9 @@ export function createKinematicsDashboard(container, {getDesign,onSettingsChange
       inputDrafts.delete(pendingKey);
       const next=settings(),key=element.dataset.kinSetting,value=element.value===''?null:element.valueAsNumber;
       if(value!==null&&!finite(value)){invalidate('Complete the model input before running a new sweep.');return;}
-      if(key.startsWith('reference.'))next.reference[key.split('.')[1]]=value;
+      if(key.startsWith('camberShim.faceNormal.'))next.axles[activeAxle].camberShim.faceNormal[Number(key.split('.')[2])]=value;
+      else if(key.startsWith('camberShim.'))next.axles[activeAxle].camberShim[key.split('.')[1]]=value;
+      else if(key.startsWith('reference.'))next.reference[key.split('.')[1]]=value;
       else if(key.startsWith('forceReference.'))next.forceReference[key.split('.')[1]]=value;
       else if(key.startsWith('rockerAxis.'))next.axles[activeAxle].rockerAxis[Number(key.split('.')[1])]=value;
       else next.axles[activeAxle][key]=value;
@@ -220,6 +276,11 @@ export function createKinematicsDashboard(container, {getDesign,onSettingsChange
   });
   container.addEventListener('change',event=>{
     const element=event.target;
+    if(element.id==='kinematics-shim-enabled'){
+      const next=settings();next.axles[activeAxle].camberShim.enabled=element.checked;
+      if(!element.checked)for(const key of inputDrafts.keys())if(key.startsWith(activeAxle+':camberShim.'))inputDrafts.delete(key);
+      updateSettings(next);return;
+    }
     if(element.dataset.kinChoice){const next=settings();next.axles[activeAxle][element.dataset.kinChoice]=element.value||null;updateSettings(next);return;}
     if(element.id==='kinematics-input-axle'){activeAxle=element.value;onAxleChange(activeAxle);settingFields();selectedView();return;}
     if(element.id==='kinematics-group')filterGroup=element.value;
@@ -250,7 +311,7 @@ export function createKinematicsDashboard(container, {getDesign,onSettingsChange
     if(button?.id==='kinematics-previous'){select(selectedIndex-1);return;}
     if(button?.id==='kinematics-next'){select(selectedIndex+1);return;}
     if(button?.id==='kinematics-export'&&data&&status==='ready'){
-      const csv=exportKinematicsCsv({mode:data.mode,inputLabel:MODES[mode].label,inputUnit:data.input_unit,rows:data.rows,channels:data.channels,metadata:{Design:lastRequest.design.name,Model:data.model,Coordinates:data.coordinate_system,'Hardpoint frame':data.hardpoint_frame,Alignment:'Chassis-relative','Motion ratio':'Damper compression / upward wheel travel','Design snapshot JSON':JSON.stringify(lastRequest.design),'Sweep settings JSON':JSON.stringify(lastRequest.sweep),Assumptions:data.assumptions.join(' | ')}});
+      const csv=exportKinematicsCsv({mode:data.mode,inputLabel:MODES[mode].label,inputUnit:data.input_unit,rows:data.rows,channels:data.channels,metadata:{Design:lastRequest.design.name,Model:data.model,Coordinates:data.coordinate_system,'Hardpoint frame':data.hardpoint_frame,Alignment:'Chassis-relative','Motion ratio':'Damper compression / upward wheel travel','Design snapshot JSON':JSON.stringify(lastRequest.design),'Sweep settings JSON':JSON.stringify(lastRequest.sweep),'Shim setup JSON':JSON.stringify(data.setup??{}),'Travel failures JSON':JSON.stringify(data.rows.flatMap(row=>Object.entries(row.poses).flatMap(([axle,pair])=>['left','right'].filter(side=>!pair[side].ok).map(side=>({input:row.input,axle,side,reason:pair[side].reason,diagnostics:pair[side].diagnostics}))))),Assumptions:data.assumptions.join(' | ')}});
       const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),anchor=document.createElement('a');anchor.href=url;anchor.download=`${getDesign().name.replace(/[^a-z0-9_-]+/gi,'-')||'suspension'}-${mode}-kinematics.csv`;anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
     }
   });

@@ -34,3 +34,24 @@ test('Invalid physical inputs are rejected while explicit zeros retain their mea
     const s=structuredClone(valid);change(s);assert.ok(validateKinematicsSettings(s).length);
   }
 });
+
+test('Measured damper bounds and direction-vector magnitudes survive import',()=>{
+  const design = newDesign();
+  design.kinematics = newKinematicsSettings();
+  const front = design.kinematics.axles.front;
+  front.rockerAxis = [1e-8, 0, 0];
+  front.damperMinLengthMm = 130;
+  delete front.damperMaxLengthMm;
+  assert.deepEqual(validateKinematicsSettings(design.kinematics), []);
+  const loaded = completeKinematicsSettings(importDesign(JSON.parse(JSON.stringify(design))).design.kinematics);
+  assert.deepEqual(loaded.axles.front.rockerAxis, [1e-8, 0, 0]);
+  assert.equal(loaded.axles.front.damperMinLengthMm, 130);
+  assert.equal(loaded.axles.front.damperMaxLengthMm, null);
+  for (const maximum of [0, 129, '150', Infinity]) {
+    front.damperMaxLengthMm = maximum;
+    assert.ok(validateKinematicsSettings(design.kinematics).length);
+  }
+  front.damperMaxLengthMm = 130;
+  front.rockerAxis = [Number.MIN_VALUE, 0, 0];
+  assert.deepEqual(validateKinematicsSettings(design.kinematics), []);
+});

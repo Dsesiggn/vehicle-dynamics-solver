@@ -2,6 +2,7 @@
 import math
 import numpy as np
 from scipy.spatial.transform import Rotation
+from ..actuation_inputs import unit_rocker_axis
 from .suspension import actuator_velocity
 
 
@@ -39,7 +40,7 @@ def _pickup(axle,pose,settings,velocity=None):
         return point,rate
     if body=="rocker":
         if not pose["actuator"]["ok"] or pose["actuator"].get("angleRad") is None:raise ValueError("A solved rocker and explicit rocker axis are required for this ARB pickup.")
-        k=np.asarray(settings["rockerAxis"],dtype=float)*reflection;k/=np.linalg.norm(k)
+        k=np.asarray(unit_rocker_axis(settings["rockerAxis"]))*reflection
         origin=p["rocker_pivot"]
         point=origin+Rotation.from_rotvec(k*pose["actuator"]["angleRad"]).apply(p0-origin)
         rate=None

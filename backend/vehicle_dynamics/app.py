@@ -47,7 +47,7 @@ def deployment_source():
 def create_app(frontend: Path = FRONTEND) -> FastAPI:
     source_commit, source_commit_source = deployment_source()
     app = FastAPI(
-        title="Vehicle Dynamics Engineering API", version="0.3.0",
+        title="Vehicle Dynamics Engineering API", version="0.4.0",
         docs_url=None, redoc_url=None, openapi_url="/api/v1/openapi.json",
         description="Rigid-body suspension travel sweeps, fixed-axis rack steering, and nominal ideal zero-slip Ackermann geometry.",
     )
@@ -129,7 +129,7 @@ def create_app(frontend: Path = FRONTEND) -> FastAPI:
 
     @app.get("/suspension-studio/docs/{document}", include_in_schema=False)
     def method_document(document: str):
-        if document not in {"STEERING.md", "COORDINATES.md", "INTERFERENCE.md", "TIRE-TREAD.md", "KINEMATICS-DASHBOARD.md", "KINEMATICS-SOLVER.md", "KINEMATICS-REFERENCE-REVIEW.md", "KINEMATICS-CHANNELS.md", "KINEMATICS-ANTI-EFFECTS.md", "KINEMATICS-ARB.md"}:
+        if document not in {"STEERING.md", "COORDINATES.md", "INTERFERENCE.md", "TIRE-TREAD.md", "KINEMATICS-DASHBOARD.md", "KINEMATICS-SOLVER.md", "KINEMATICS-REFERENCE-REVIEW.md", "KINEMATICS-CHANNELS.md", "KINEMATICS-ANTI-EFFECTS.md", "KINEMATICS-ARB.md", "KINEMATICS-REACHABILITY.md", "KINEMATICS-SHIM.md"}:
             raise HTTPException(status_code=404)
         return FileResponse(frontend / "docs" / document, media_type="text/plain; charset=utf-8")
 

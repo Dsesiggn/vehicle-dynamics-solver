@@ -55,7 +55,7 @@ const unitLabel = (label, unit) => unit ? `${label} (${unit})` : label;
  * Every absent/nonfinite value splits its own trace; no values are zero-filled.
  * The controller may delegate pointer handling using data-sample-index.
  */
-export function renderKinematicsChart({ id = 'chart', title = '', unit = '', xLabel = 'Input', rows = [], series = [], selectedIndex } = {}) {
+export function renderKinematicsChart({ id = 'chart', title = '', unit = '', xLabel = 'Input', description = '', rows = [], series = [], selectedIndex } = {}) {
   const data = Array.isArray(rows) ? rows : [], lines = Array.isArray(series) ? series : [];
   const selected = selectedIndex === undefined ? data.length - 1 : selectedIndex;
   const row = Number.isInteger(selected) && selected >= 0 && selected < data.length ? data[selected] : null;
@@ -100,7 +100,7 @@ export function renderKinematicsChart({ id = 'chart', title = '', unit = '', xLa
     svg += `<text x="${left + plotWidth / 2}" y="${top + plotHeight / 2}" text-anchor="middle" fill="var(--muted, #85838c)" font-size="15">No available results</text>`;
   }
   svg += `<path d="M${left},${top} V${height - bottom} H${width - right}" fill="none" stroke="var(--muted, #85838c)"/><text x="${left + plotWidth / 2}" y="${height - 10}" text-anchor="middle" fill="var(--text, #282a30)" font-size="12">${escape(xLabel)}</text><text transform="translate(17 ${top + plotHeight / 2}) rotate(-90)" text-anchor="middle" fill="var(--text, #282a30)" font-size="12">${escape(unit || 'Value')}</text></svg>`;
-  return `<figure class="kinematics-chart" data-chart-id="${escape(id)}"><figcaption class="kinematics-chart-heading"><h3>${escape(title)}</h3><span>${escape(selectedInput)}</span></figcaption><ul class="kinematics-chart-values" aria-label="Selected sample values">${values}</ul>${svg}<p class="kinematics-chart-note">${available ? 'Points are solved samples; gaps indicate unavailable results.' : 'Run a valid sweep to populate this chart.'}</p></figure>`;
+  return `<figure class="kinematics-chart" data-chart-id="${escape(id)}"><figcaption class="kinematics-chart-heading"><h3>${escape(title)}</h3><span>${escape(selectedInput)}</span></figcaption><ul class="kinematics-chart-values" aria-label="Selected sample values">${values}</ul>${svg}<p class="kinematics-chart-note">${escape(description || (available ? 'Gaps indicate unavailable results.' : 'Run a sweep to populate this chart.'))}</p></figure>`;
 }
 
 /** RFC-style CSV quoting; strings that could become spreadsheet formulas stay text. */
@@ -125,6 +125,7 @@ export function exportKinematicsCsv({ mode = '', inputLabel = 'Input', inputUnit
     ['# Mode', mode],
     ['# Input unit', inputUnit],
     ...Object.entries(metadata ?? {}).map(([key, value]) => [`# ${key}`, value]),
+    ...(fields.some(channel => channel.description) ? [['# Channel definitions', '', ...fields.map(channel => channel.description)]] : []),
     ['# Channel IDs', 'input', ...fields.map(channel => channel.id)],
     [unitLabel(inputLabel, inputUnit), ...fields.map(channel => unitLabel(channel.title ? `${channel.label ?? channel.id} · ${channel.title}` : channel.label ?? channel.id, channel.unit))],
     ...data.map(row => [finite(row?.input) ? row.input : null, ...fields.map(channel => finite(row?.values?.[channel.id]) ? row.values[channel.id] : null)]),

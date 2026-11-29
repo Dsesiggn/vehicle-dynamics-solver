@@ -5,7 +5,7 @@ const record = value => value !== null && typeof value === 'object' && !Array.is
 const point = value => Array.isArray(value) && value.length === 3 && value.every(finite);
 const nullableNumber = value => value === null || finite(value);
 const text = value => typeof value === 'string' && value.trim().length > 0;
-const modes = ['heave', 'pitch', 'roll', 'steering'];
+const modes = ['heave', 'pitch', 'roll', 'steering', 'combined'];
 const timeoutMessage = 'The Python kinematics engine did not respond within the allowed time. A hosted server may be waking up; wait a minute and run the sweep again.';
 
 export class KinematicsApiError extends Error {
@@ -13,7 +13,7 @@ export class KinematicsApiError extends Error {
 }
 function invalid(message) { throw new KinematicsApiError('INVALID_RESPONSE', `${message} No calculated result has been retained.`); }
 
-function validateCorner(pose, axle) {
+function validateCorner(pose, axle, fittedShim) {
   if (!record(pose) || typeof pose.ok !== 'boolean' || !nullableNumber(pose.error) || pose.error !== null && pose.error < 0) invalid('The engine returned invalid corner diagnostics.');
   if (!pose.ok) {
     if (!text(pose.reason) || pose.points !== undefined || pose.rotation !== undefined || pose.spindle !== undefined) invalid('An unsolved corner must carry a reason and no solved geometry.');
@@ -22,7 +22,10 @@ function validateCorner(pose, axle) {
   if (!finite(pose.error) || !record(pose.points) || !point(pose.rotation) || !point(pose.spindle) || Math.abs(Math.hypot(...pose.spindle) - 1) > 1e-6 ||
       !['camber', 'toe', 'steer'].every(key => finite(pose[key])) || !nullableNumber(pose.compression) || !text(pose.alignmentReference)) invalid('The engine returned incomplete corner geometry or wheel orientation.');
   const expected = Object.keys(axle?.hardpoints ?? {});
-  if (!expected.length || Object.keys(pose.points).length !== expected.length || expected.some(key => !point(pose.points[key]))) invalid('The returned hardpoints do not match the requested suspension.');
+  const optionalRocker = key => fittedShim && pose.actuator?.ok === false &&
+    ['rocker_rod', 'rocker_damper'].includes(key) && !Object.hasOwn(pose.points, key);
+  if (!expected.length || Object.keys(pose.points).some(key => !expected.includes(key)) ||
+      expected.some(key => !optionalRocker(key) && !point(pose.points[key]))) invalid('The returned hardpoints do not match the requested suspension.');
   if (!record(pose.actuator) || typeof pose.actuator.ok !== 'boolean') invalid('The engine returned invalid actuator availability.');
   if (pose.actuator.ok ? !finite(pose.compression) : pose.compression !== null || !text(pose.actuator.reason)) invalid('Unavailable actuation must carry a reason and no compression value.');
 }
@@ -54,7 +57,9 @@ export function validateKinematicsSweepResponse(data, request) {
     for (const name of ['front', 'rear']) {
       const pose = row.poses[name];
       if (!record(pose) || typeof pose.ok !== 'boolean') invalid('The engine omitted an axle pose.');
-      for (const side of ['left', 'right']) validateCorner(pose[side], request.design?.axles?.[name]);
+      const shimEnabled = request.design?.kinematics?.axles?.[name]?.camberShim?.enabled === true;
+      if (shimEnabled && (data.setup?.[name]?.enabled !== true || typeof data.setup[name].ok !== 'boolean')) invalid('The engine omitted the requested camber shim setup.');
+      for (const side of ['left', 'right']) validateCorner(pose[side], request.design?.axles?.[name], shimEnabled && data.setup[name].ok);
       if (pose.ok !== (pose.left.ok && pose.right.ok)) invalid('The axle pose availability contradicts its corners.');
     }
   });

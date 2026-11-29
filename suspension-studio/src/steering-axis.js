@@ -20,7 +20,7 @@ export function steeringAxisGeometry(topology, points) {
     definition = 'Lower outer ball joint to upper strut mounting/bearing center';
   } else {
     return {available:false, reason:topology === 'multi-link'
-      ? 'A physical two-pivot steering axis is not defined for this multi-link model; a virtual-axis calculation is not implemented.'
+      ? 'The five-link upright has no pair of steering pivots to draw. Explore kinematics provides virtual-axis rack responses for fixed hub height and fixed damper length.'
       : 'This topology has no supported steering-axis definition.'};
   }
   const metadata = {definition, lowerKey, upperKey};

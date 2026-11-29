@@ -115,12 +115,14 @@ proof of vendor equivalence. Each numerical value has explicit units and each
 unavailable value has a reason. The UI offers 18 performance plot groups plus
 family filters and arbitrary channel cross-plots; CSV includes every channel.
 
-- Heave, pitch, roll and rack sweeps use the agreed **prescribed wheel-center**
+- Heave, pitch, roll, rack and combined bump/rack sweeps use the agreed **prescribed wheel-center**
   boundary, with explicit X/Y travel reference. No combined chassis-attitude or
   flat-road solve is implemented.
 - Absolute chassis-relative camber/toe, changes from static, wheel heading,
   local bump gains and per-mode sensitivities require entered static alignment.
-  Ground-relative alignment is not invented for a chassis-fixed rig.
+  The Alignment graphs offer spindle inclination and front-view camber with
+  separate gains. The fitted shim setup carries the entered spindle orientation
+  into the assembled position before any travel sweep.
 - Damper length/compression, signed rocker angle, `dc/db`, and `dc/dq` use
   analytical constraint tangents and the explicit rocker axis/attachment.
   A separate spring displacement or inverse `db/dc` is not a separate channel.
@@ -128,9 +130,11 @@ family filters and arbitrary channel cross-plots; CSV includes every channel.
   roll-center support-reference height and roll-axis inclination are implemented.
   Infinite/singular centers remain gaps. Centers are geometric constructions,
   not an imposed chassis axis or a force-equilibrium prediction.
-- DW/MacPherson physical-axis caster, KPI, trail and scrub are implemented.
-  Five-link virtual-axis versions are explicitly unavailable pending a separately
-  verified virtual-axis definition; its wheel poses/alignment remain supported.
+- DW/MacPherson caster and KPI use the physical pivot line. Trail, signed
+  lateral offset and unsigned ground separation also require the tire/support
+  geometry. Steered wishbone, MacPherson and five-link axles report rack-response
+  caster, KPI, trail, lateral offset, screw pitch and angular speed with each
+  named hold. [Definitions and applicability](KINEMATICS-REACHABILITY.md)
 - Front inside/outside heading, ideal outside heading, angle error and the existing
   **cotangent Ackermann percentage** are implemented, with the nonsteered-rear
   nominal reference and straight-ahead exclusions stated. They are not relabeled

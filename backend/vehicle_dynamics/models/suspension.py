@@ -11,6 +11,8 @@ from collections.abc import Callable
 
 import numpy as np
 from scipy.spatial.transform import Rotation
+from .steering import fixed_axis_link_pose
+from ..actuation_inputs import unit_rocker_axis, validate_damper_limits
 
 MIN_LENGTH = 1e-7
 TARGET_MM = 1e-10
@@ -64,12 +66,14 @@ def _model(axle, side, static_alignment=None):
     if any(length <= MIN_LENGTH for length in lengths):
         raise ValueError("A suspension link has coincident or unresolved endpoints.")
     normals = []
+    strut_axis = None
     if axle["topology"] == "macpherson":
         axis = points["strut_top"] - points["strut_bottom"]
         length = float(np.linalg.norm(axis))
         if length <= MIN_LENGTH:
             raise ValueError("Strut top and bottom coincide or are too close to resolve their line.")
         axis /= length
+        strut_axis = axis
         helper = np.eye(3)[int(np.argmin(np.abs(axis)))]
         n1 = np.cross(axis, helper)
         n1 /= np.linalg.norm(n1)
@@ -91,7 +95,7 @@ def _model(axle, side, static_alignment=None):
     if attachment not in ("upright", "lower-wishbone", "upper-wishbone") or (
             attachment != "upright" and axle["topology"] != "double-wishbone"):
         raise ValueError("Unsupported actuation attachment for this topology.")
-    return {"points": points, "pairs": pairs, "lengths": lengths, "normals": normals,
+    return {"points": points, "pairs": pairs, "lengths": lengths, "normals": normals, "strutAxis": strut_axis,
             "center": points["wheel_center"], "spindle": spindle, "side": side,
             "alignmentReference": alignment_reference, "attachment": attachment,
             "reflection": reflection, "topology": axle["topology"]}
@@ -135,16 +139,54 @@ def _condition(jacobian):
     return scaled, condition
 
 
+def _residuals(model, f, custom_driver):
+    names = [f"{inner} to {outer}" for inner, outer in model["pairs"]]
+    names.extend(f"strut transverse {i+1}" for i in range(len(model["normals"])))
+    names.append("imposed wheel constraint" if custom_driver else "wheel_center Z")
+    return dict(zip(names, map(float, f)))
+
+
+def _closure_failure(model, reason, f, scaled, condition, custom_driver):
+    errors = _residuals(model, f, custom_driver)
+    evidence = {"constraintResidualsMm": errors, "conditionNumber": condition if math.isfinite(condition) else None}
+    if not math.isfinite(condition) or condition > MAX_CONDITION:
+        vectors, singular, _ = np.linalg.svd(scaled)
+        # u^T J ~ 0: components of a left singular vector weight dependent constraint rows.
+        weights = np.linalg.norm(vectors[:, singular <= singular[0] / MAX_CONDITION], axis=1)
+        evidence["dependentConstraints"] = [name for name, weight in zip(errors, weights)
+                                             if weight > 0.1 * max(weights)]
+    elif max(abs(f)) > ACCEPT_MM:
+        evidence["failedConstraint"] = max(errors, key=lambda name: abs(errors[name]))
+    return {**_failed(reason, float(max(abs(f)))), "diagnostics": evidence}
+
+
+def _fixed_axis_geometry(model, bump, rack, custom_driver):
+    if custom_driver or bump or not rack or model["topology"] == "multi-link":
+        return None
+    points = model["points"]
+    lower = points["lca_outer"]
+    upper = points["strut_top"] if model["topology"] == "macpherson" else points["uca_outer"]
+    axis = upper - lower
+    # Require an actual height-invariant rotation; near-axis geometries keep the general model.
+    if np.any(axis[:2]) and np.any(np.cross(axis, model["center"] - lower)):
+        return None
+    return [p.tolist() for p in (upper, lower, points["tie_rod_inner"], points["tie_rod_outer"])]
+
+
 def _pose(model, bump, rack, center, rotation, last_constraint=None):
+    predictor = np.zeros(6)
     for iteration in range(55):
         f, jacobian = _constraints(model, center, rotation, bump, rack, last_constraint)
         scaled, condition = _condition(jacobian)
         if not math.isfinite(condition) or condition > MAX_CONDITION:
-            return _failed("Constraint Jacobian is singular or too ill-conditioned to identify a unique nearby upright pose.", float(max(abs(f))))
+            return _closure_failure(model, "Constraint Jacobian is singular or too ill-conditioned to identify a unique nearby upright pose.",
+                                    f, scaled, condition, last_constraint is not None)
         error = float(max(abs(f)))
         if error <= TARGET_MM:
             break
         delta = np.linalg.solve(scaled, -f)
+        if iteration == 0:
+            predictor = delta
         accepted = False
         factor = 1.0
         for _ in range(14):
@@ -159,13 +201,15 @@ def _pose(model, bump, rack, center, rotation, last_constraint=None):
         if not accepted:
             break
     f, jacobian = _constraints(model, center, rotation, bump, rack, last_constraint)
-    _, condition = _condition(jacobian)
+    scaled, condition = _condition(jacobian)
     error = float(max(abs(f)))
     rotation_vector = Rotation.from_matrix(rotation).as_rotvec()
     if error > ACCEPT_MM or not math.isfinite(condition) or condition > MAX_CONDITION or np.linalg.norm(rotation_vector) > MAX_ROTATION:
-        return _failed("No sufficiently resolved nearby assembly solution; reduce motion or review hardpoints.", error)
+        return _closure_failure(model, "No sufficiently resolved nearby assembly solution; reduce motion or review hardpoints.",
+                                f, scaled, condition, last_constraint is not None)
     return {"ok": True, "center": center, "matrix": rotation, "error": error,
-            "condition": condition, "iterations": iteration + 1, "jacobian": jacobian}
+            "condition": condition, "iterations": iteration + 1, "jacobian": jacobian,
+            "detSign": np.linalg.slogdet(scaled)[0], "predictor": predictor, "residuals": f}
 
 
 def _wishbone_pickup(model, moved):
@@ -206,26 +250,67 @@ def _moved_points(model, pose, rack):
     return moved, attachment_error
 
 
+def damper_length(axle, points):
+    """Eye-to-eye distance in mm for the selected physical mounting."""
+    if axle["topology"] == "macpherson":
+        top, bottom = "strut_top", "strut_bottom"
+    else:
+        top = "damper_top"
+        bottom = "actuation_outer" if axle["actuation"] == "direct" else "rocker_damper"
+    return math.dist(points[top], points[bottom])
+
+
+def _travel_limit(axle, model, moved, rotation, actuator, minimum, maximum):
+    """Check sampled physical inequalities after geometric equality closure."""
+    if model["strutAxis"] is not None:
+        shaft = rotation @ model["strutAxis"]
+        signed = float((moved["strut_top"] - moved["strut_bottom"]) @ shaft)
+        if signed <= MIN_LENGTH:
+            return {"constraint": "strut_extension", "limitViolationMm": max(0.0, -signed),
+                    "reason": f"MacPherson strut signed mount separation is {signed:.6g} mm. "
+                              "The declared strut requires positive, resolved extension."}
+    if minimum is None and maximum is None:
+        return None
+    # At the entered pose even an unmeasured rocker axis leaves the static
+    # distance between entered damper eyes known. A moving rocker needs its axis.
+    if not actuator["ok"]:
+        at_static = (np.array_equal(rotation, np.eye(3))
+                     and np.array_equal(moved["wheel_center"], model["center"]))
+        if not at_static or not {"damper_top", "rocker_damper"}.issubset(model["points"]):
+            return {"constraint": "damper_length_unresolved",
+                    "reason": f"Cannot verify the measured damper travel limit. {actuator['reason']}"}
+    length = damper_length(axle, moved)
+    if minimum is not None and length < minimum - ACCEPT_MM:
+        return {"constraint": "damper_min_length", "limitViolationMm": minimum - length,
+                "reason": f"Damper eye-to-eye length {length:.6g} mm falls below the measured "
+                          f"compressed length {minimum:.6g} mm."}
+    if maximum is not None and length > maximum + ACCEPT_MM:
+        return {"constraint": "damper_max_length", "limitViolationMm": length - maximum,
+                "reason": f"Damper eye-to-eye length {length:.6g} mm exceeds the measured "
+                          f"extended length {maximum:.6g} mm."}
+    return None
+
+
 def _actuator(axle, model, moved, rocker_axis, previous_angle=0.0):
     p = model["points"]
     unavailable = lambda reason: {"ok": False, "compression": None, "angleRad": None, "reason": reason}
     if axle["topology"] == "macpherson":
-        compression = np.linalg.norm(p["strut_top"] - p["strut_bottom"]) - np.linalg.norm(moved["strut_top"] - moved["strut_bottom"])
+        compression = damper_length(axle, p) - damper_length(axle, moved)
         return {"ok": True, "compression": float(compression), "angleRad": None, "residualMm": 0.0}
     required = {"actuation_outer", "damper_top"}
     if not required.issubset(p):
         return unavailable("Actuator endpoint coordinates are incomplete.")
     if axle.get("actuation") == "direct":
-        compression = np.linalg.norm(p["damper_top"] - p["actuation_outer"]) - np.linalg.norm(moved["damper_top"] - moved["actuation_outer"])
+        compression = damper_length(axle, p) - damper_length(axle, moved)
         return {"ok": True, "compression": float(compression), "angleRad": None, "residualMm": 0.0}
     if rocker_axis is None:
         return unavailable("An explicit rocker axis direction is required; no longitudinal axis is inferred.")
-    if not _point(rocker_axis) or np.linalg.norm(rocker_axis) <= MIN_LENGTH:
-        return unavailable("Rocker axis direction must be a finite nonzero three-component vector.")
+    try:
+        k = np.asarray(unit_rocker_axis(rocker_axis)) * model["reflection"]
+    except ValueError as exc:
+        return unavailable(str(exc))
     if not {"rocker_pivot", "rocker_rod", "rocker_damper"}.issubset(p):
         return unavailable("Rocker endpoint coordinates are incomplete.")
-    k = np.asarray(rocker_axis, dtype=float) * model["reflection"]
-    k /= np.linalg.norm(k)
     o = p["rocker_pivot"]
     rod = p["rocker_rod"] - o
     parallel = k * (k @ rod)
@@ -259,7 +344,7 @@ def _actuator(axle, model, moved, rocker_axis, previous_angle=0.0):
     error = abs(float(np.linalg.norm(moved["rocker_rod"] - moved["actuation_outer"])) - length)
     if error > ACCEPT_MM:
         return unavailable("Rocker rod closure exceeds the numerical length tolerance.")
-    compression = np.linalg.norm(p["damper_top"] - p["rocker_damper"]) - np.linalg.norm(moved["damper_top"] - moved["rocker_damper"])
+    compression = damper_length(axle, p) - damper_length(axle, moved)
     return {"ok": True, "compression": float(compression), "angleRad": float(angle), "residualMm": float(error)}
 
 
@@ -292,9 +377,36 @@ def circular_tire_constraint(normal, offset_mm, radius_mm):
     return constraint
 
 
+def _path_pose(model, bump, rack, previous, last_constraint, fixed_axis):
+    center = previous["center"] if previous else model["center"]
+    rotation = previous["matrix"] if previous else np.eye(3)
+    if fixed_axis:
+        closure = fixed_axis_link_pose(*fixed_axis, model["side"], rack)
+        if not closure["ok"]:
+            return {**_failed(closure["reason"]), "diagnostics": {"failedConstraint": "tie_rod_inner to tie_rod_outer"}}
+        trial_r = Rotation.from_rotvec(np.asarray(closure["axis"]) * closure["angle"]).as_matrix()
+        upper = np.asarray(fixed_axis[0])
+        trial_c = upper + trial_r @ (model["center"] - upper)
+    else:
+        trial_c, trial_r = center, rotation
+    pose = _pose(model, bump, rack, trial_c, trial_r, last_constraint)
+    if not previous or not pose["ok"]:
+        return pose
+    if pose["detSign"] != previous["detSign"]:
+        return _failed("Constraint Jacobian changed determinant sign along the sampled path; the regular assembly branch is unresolved.")
+    if not fixed_axis:
+        turn = Rotation.from_matrix(pose["matrix"] @ rotation.T).as_rotvec()
+        increment = np.r_[pose["center"] - center, SCALE_MM * turn]
+        magnitude = max(np.linalg.norm(increment), np.linalg.norm(pose["predictor"]), 10 * ACCEPT_MM)
+        if np.linalg.norm(turn) > math.pi / 12 or np.linalg.norm(increment - pose["predictor"]) > 0.5 * magnitude:
+            return _failed("Spatial step does not follow the local pose prediction closely enough to resolve the assembly branch.")
+    return pose
+
+
 def solve_corner(axle, bump_mm=0.0, rack_mm=0.0, *, side="left", static_alignment=None,
                  rocker_axis=None, constraint_factory: Callable | None = None,
-                 continuation_steps=None, trace=False):
+                 continuation_steps=None, trace=False, damper_min_length_mm=None,
+                 damper_max_length_mm=None):
     """Solve one reflected corner, preserving the assembly connected to static.
 
     Optional constraint_factory(fraction) returns a last-constraint callback
@@ -305,6 +417,7 @@ def solve_corner(axle, bump_mm=0.0, rack_mm=0.0, *, side="left", static_alignmen
     try:
         if not _finite(bump_mm) or not _finite(rack_mm) or abs(bump_mm) > 100:
             return _failed("Wheel bump must be finite and within +/-100 mm; rack must be finite.")
+        validate_damper_limits(damper_min_length_mm, damper_max_length_mm)
         model = _model(axle, side, static_alignment)
         rack_travel = axle.get("rackTravel")
         if not _finite(rack_travel) or rack_travel <= 0 or abs(rack_mm) > rack_travel / 2 + 1e-8:
@@ -318,25 +431,53 @@ def solve_corner(axle, bump_mm=0.0, rack_mm=0.0, *, side="left", static_alignmen
             steps = max(steps, continuation_steps)
         initial_constraint = constraint_factory(0.0) if constraint_factory else None
         f0, _ = _constraints(model, center, rotation, 0.0, 0.0, initial_constraint)
+        fixed_axis = _fixed_axis_geometry(model, bump_mm, rack, constraint_factory is not None)
+        path_method = "fixed-axis rack discriminant and sampled rank" if fixed_axis else "adaptive spatial continuation"
+        def command(fraction):
+            return {"bumpMm": float(bump_mm * fraction), "rackMm": float(rack * fraction)}
         if max(abs(f0)) > ACCEPT_MM:
-            return _failed("The imposed neutral wheel/road constraint is inconsistent with the entered static geometry.", float(max(abs(f0))))
+            return {**_failed("The imposed neutral wheel/road constraint is inconsistent with the entered static geometry.", float(max(abs(f0)))),
+                    "diagnostics": {"pathMethod": path_method, "requestedCommand": command(1),
+                                    "lastAcceptedCommand": None, "failedCommand": command(0),
+                                    "constraintResidualsMm": _residuals(model, f0, initial_constraint is not None),
+                                    "failedConstraint": "imposed wheel constraint"}}
         max_condition, max_error, total_iterations = 0.0, 0.0, 0
         actuator = None
         actuator_path_failure = None
         previous_angle = 0.0
         path = []
-        for step in range(steps + 1):
-            fraction = step / steps
+        # Each pending interval has a refinement budget. Always walk outward in travel.
+        pending = [(i / steps, 0) for i in reversed(range(steps + 1))]
+        previous_pose, last_fraction, accepted_samples = None, 0.0, 0
+        while pending:
+            fraction, depth = pending.pop()
             last_constraint = constraint_factory(fraction) if constraint_factory else None
-            pose = _pose(model, bump_mm * fraction, rack * fraction, center, rotation, last_constraint)
+            pose = _path_pose(model, bump_mm * fraction, rack * fraction, previous_pose, last_constraint, fixed_axis)
+            if pose["ok"]:
+                moved, attachment_error = _moved_points(model, pose, rack * fraction)
+                actuator = _actuator(axle, model, moved, rocker_axis, previous_angle)
+                limit = _travel_limit(axle, model, moved, pose["matrix"], actuator, damper_min_length_mm, damper_max_length_mm)
+                if limit:
+                    details = {"failedConstraint": limit["constraint"], "constraintResidualsMm": _residuals(
+                        model, pose["residuals"], last_constraint is not None)}
+                    if "limitViolationMm" in limit:
+                        details["limitViolationMm"] = limit["limitViolationMm"]
+                    pose = {**_failed(limit["reason"], pose["error"]), "diagnostics": details}
             if not pose["ok"]:
+                if previous_pose is not None and depth < 12:
+                    pending.extend([(fraction, depth+1), ((last_fraction + fraction)/2, depth+1)])
+                    continue
+                pose.setdefault("diagnostics", {}).update({
+                    "pathMethod": path_method, "requestedCommand": command(1), "failedCommand": command(fraction),
+                    "lastAcceptedCommand": command(last_fraction) if previous_pose is not None else None,
+                })
                 return pose
             center, rotation = pose["center"], pose["matrix"]
+            previous_pose, last_fraction = pose, fraction
+            accepted_samples += 1
             max_condition = max(max_condition, pose["condition"])
             max_error = max(max_error, pose["error"])
             total_iterations += pose["iterations"]
-            moved, attachment_error = _moved_points(model, pose, rack * fraction)
-            actuator = _actuator(axle, model, moved, rocker_axis, previous_angle)
             if not actuator["ok"]:
                 actuator_path_failure = actuator_path_failure or actuator
             elif actuator["angleRad"] is not None:
@@ -366,7 +507,8 @@ def solve_corner(axle, bump_mm=0.0, rack_mm=0.0, *, side="left", static_alignmen
                 "constraintJacobian": pose["jacobian"][-1].tolist(),
                 "diagnostics": {"constraintResidualMm": pose["error"], "pathMaximumResidualMm": max_error,
                                 "conditionNumber": pose["condition"], "pathMaximumConditionNumber": max_condition,
-                                "iterations": total_iterations, "continuationSteps": steps,
+                                "iterations": total_iterations, "continuationSteps": accepted_samples - 1,
+                                "pathMethod": path_method, "constraintResidualsMm": _residuals(model, pose["residuals"], last_constraint is not None),
                                 "attachmentResidualMm": attachment_error,
                                 "rotationOrthogonalityError": float(np.linalg.norm(rotation.T @ rotation - np.eye(3))),
                                 "rotationDeterminant": float(np.linalg.det(rotation))}}
@@ -457,10 +599,7 @@ def actuator_velocity(axle, pose, velocity, *, rocker_axis=None):
             return {"ok": True, "compressionRate": float(direction @ pickup_velocity),
                     "rockerAngleRateRad": None, "pickupVelocity": pickup_velocity.tolist(),
                     "residual": 0.0}
-        if not _point(rocker_axis) or np.linalg.norm(rocker_axis) <= MIN_LENGTH:
-            return _failed("An explicit nonzero rocker axis is required for actuator velocity.")
-        k = np.asarray(rocker_axis, dtype=float) * model["reflection"]
-        k /= np.linalg.norm(k)
+        k = np.asarray(unit_rocker_axis(rocker_axis)) * model["reflection"]
         rod, pivot = p["rocker_rod"], p["rocker_pivot"]
         d = rod - pickup
         lever = np.cross(k, rod - pivot)

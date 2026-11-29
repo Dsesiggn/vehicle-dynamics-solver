@@ -1,6 +1,7 @@
 """Strict boundary for v2 axle-local designs and bounded rig sweeps."""
 from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from .actuation_inputs import unit_rocker_axis, validate_damper_limits
 
 Finite = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 Coord = Annotated[Finite, Field(ge=-10000, le=10000)]
@@ -8,20 +9,42 @@ Point = Annotated[list[Coord], Field(min_length=3, max_length=3)]
 OptionalAngle = Annotated[Finite, Field(ge=-45, le=45)] | None
 
 
+class CamberShim(BaseModel):
+    """Upper outboard keyed shim on a double wishbone, in left axle coordinates."""
+    model_config = ConfigDict(extra="forbid")
+    enabled: Annotated[bool, Field(strict=True)] = False
+    referenceThicknessMm: Annotated[Finite, Field(ge=0)] | None = None
+    fittedThicknessMm: Annotated[Finite, Field(ge=0)] | None = None
+    faceNormal: Annotated[list[Finite | None], Field(min_length=3, max_length=3)] = [None, None, None]
+
+    @model_validator(mode="after")
+    def measured_setup(self):
+        if self.enabled:
+            if self.referenceThicknessMm is None or self.fittedThicknessMm is None:
+                raise ValueError("Enter reference and fitted shim thicknesses in mm for the enabled upper ball-joint shim.")
+            if None in self.faceNormal or not any(self.faceNormal):
+                raise ValueError("Enter all three components of a nonzero shim face normal pointing from the upper block toward the upright.")
+        return self
+
+
 class AlignmentInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     staticCamberDeg: OptionalAngle = None
     staticToeInDeg: OptionalAngle = None
     rockerAxis: Annotated[list[Coord | None], Field(min_length=3, max_length=3)] = [None, None, None]
+    damperMinLengthMm: Finite | None = None
+    damperMaxLengthMm: Finite | None = None
+    camberShim: CamberShim = Field(default_factory=CamberShim)
     brakeReaction: Literal["upright","chassis"] | None = None
     driveReaction: Literal["upright","chassis"] | None = None
     arbModel: Literal["straight-transverse"] | None = None
     arbAttachment: Literal["upright","lower-wishbone","upper-wishbone","rocker"] | None = None
 
     @model_validator(mode="after")
-    def axis_not_zero(self):
-        if all(x is not None for x in self.rockerAxis) and sum(x*x for x in self.rockerAxis) < 1e-18:
-            raise ValueError("Rocker axis must be nonzero, or unknown components left blank.")
+    def actuation_inputs(self):
+        if all(x is not None for x in self.rockerAxis):
+            self.rockerAxis = unit_rocker_axis(self.rockerAxis)
+        validate_damper_limits(self.damperMinLengthMm, self.damperMaxLengthMm)
         return self
 
 
@@ -137,19 +160,26 @@ class SuspensionDesign(BaseModel):
     def nonblank_name(self):
         if not self.name.strip():
             raise ValueError("Design name cannot be blank.")
+        for name in ("front", "rear"):
+            if (getattr(self.kinematics.axles, name).camberShim.enabled
+                    and getattr(self.axles, name).topology != "double-wishbone"):
+                raise ValueError(f"The enabled {name} upper ball-joint shim requires a double-wishbone axle.")
         return self
 
 
 class RigSweep(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    mode: Literal["heave", "pitch", "roll", "steering"]
+    mode: Literal["heave", "pitch", "roll", "steering", "combined"]
+    rackPerBump: Finite | None = None
     min: Finite
     max: Finite
     samples: Annotated[int, Field(strict=True, ge=3, le=81)] = 41
 
     @model_validator(mode="after")
     def limits(self):
-        limit = 10 if self.mode in ("pitch", "roll") else 100 if self.mode == "heave" else 150
+        if (self.mode == "combined") != (self.rackPerBump is not None):
+            raise ValueError("Only the combined bump and rack sweep takes a required rackPerBump in mm/mm.")
+        limit = 10 if self.mode in ("pitch", "roll") else 150 if self.mode == "steering" else 100
         if not -limit <= self.min < self.max <= limit:
             raise ValueError(f"Sweep endpoints must increase and remain within +/-{limit}.")
         return self
@@ -166,8 +196,10 @@ class KinematicsSweepRequest(BaseModel):
             raise ValueError("Enter the front-origin rig pitch reference X before a pitch sweep.")
         if self.sweep.mode == "roll" and self.design.kinematics.reference.y is None:
             raise ValueError("Enter rig roll reference Y before a roll sweep.")
-        if self.sweep.mode == "steering":
+        if self.sweep.mode in ("steering", "combined"):
+            rack_gain = self.sweep.rackPerBump if self.sweep.mode == "combined" else 1
+            max_rack = max(abs(self.sweep.min), abs(self.sweep.max)) * abs(rack_gain)
             for axle in (self.design.axles.front, self.design.axles.rear):
-                if axle.steered and max(abs(self.sweep.min), abs(self.sweep.max)) > axle.rackTravel/2:
+                if axle.steered and max_rack > axle.rackTravel/2:
                     raise ValueError("Steering sweep exceeds a steered axle's declared rack stroke.")
         return self

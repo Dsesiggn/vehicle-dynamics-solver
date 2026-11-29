@@ -81,7 +81,12 @@ checks reject out-of-order results. Python is the source of dashboard results.
 The implemented optional anti-effects and straight transverse U-bar models have
 separate derivations in KINEMATICS-ANTI-EFFECTS.md and KINEMATICS-ARB.md. They
 require explicit force-reference/torque-path or geometry/carrier inputs. Joint
-forces, compliance and five-link virtual steering-axis outputs remain unavailable.
+forces and compliance require additional loading and material models.
+For each steered axle, the Steering graphs provide instantaneous rack-response
+axes at fixed wheel-center height and fixed damper length. The optional combined
+bump/rack path specifies both rig commands. A double-wishbone axle can first
+be assembled with a measured upper outboard shim. [Steering responses and
+travel limits](KINEMATICS-REACHABILITY.md) · [Shim setup](KINEMATICS-SHIM.md)
 This build is not an exhaustive/current OptimumKinematics equivalent. The
 screenshots are visual requirements; their curves are not numerical reference
 data for validating this solver.
@@ -93,7 +98,7 @@ checks is not experimental validation. Vehicle-level validation still requires
 measured geometry/alignments and independent reference or rig measurements over
 the requested travel range.
 
-### Executed integration checks
+### Integration checks for the original four-mode dashboard
 
 The complete local suites passed: **129 Python tests and 257 Node tests, no
 skips**. This includes independent prescribed finite-rotation fixtures, rigid
@@ -127,3 +132,19 @@ numerical export was supplied. A real-vehicle correlation must use surveyed
 hardpoints, bearing axes, static alignment and measured trajectories throughout
 the intended range. Compliance, tire deflection and mechanical stops require
 additional models and measurements.
+
+### Solver 0.4 browser checks
+
+In Chrome, a five-position combined sweep prescribed ±10 mm wheel bump with
+0.3 mm rack travel per mm bump. An empty rack gain or incomplete enabled shim
+blocked the sweep. On the synthetic front axle a 3 mm reference stack, 5 mm
+fitted stack and [0, −1, 0] face normal produced +0.641189° fitted camber and
++0.424734° toe-in. Maximum shim closure error was 1.14 × 10⁻¹³ mm. All four
+corners solved and the five rear results matched the unadjusted case.
+
+Moving the sample slider changed the drawn geometry. A deliberately
+incompatible 1 mm front maximum damper length identified the failing stop and
+hid both front wheels at that position. Both rear wheels remained available.
+The downloaded CSV contained the setup and failure diagnostics. Reference
+mechanism comparisons and their limits are recorded in the [numerical
+benchmark](KINEMATICS-REACHABILITY.md).

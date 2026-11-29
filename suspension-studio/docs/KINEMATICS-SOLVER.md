@@ -110,6 +110,65 @@ signed ball-joint arc and independent reconstruction/rigidity checks documented
 in [ACTUATION-ATTACHMENT.md](ACTUATION-ATTACHMENT.md). Direct and strut compression
 are static length minus current length, in mm.
 
+**MacPherson shaft order and optional damper travel stops.** Let T be the top
+bearing, B the lower mount and k₀ = (T−B₀)/‖T−B₀‖. The shaft is fixed in the
+upright, so its current bottom-to-top direction is Rk₀. The line constraints
+admit both signs of s = (T−B)·Rk₀. The physical assembly requires s > 0 in
+mm. The path tracker rejects a sample at s ≤ 10⁻⁷ mm, where the entered mount
+order has reversed or is too close to zero to resolve. The kinematic shaft
+line and the steering axis through the top bearing and lower ball joint may
+be different. Milliken & Milliken §17.5, printed p.633, Fig.17.22 (PDF p.336),
+and Gillespie ch.7, printed pp.243–244 (PDF pp.259–260), identify the relevant
+mounts and the conventional telescoping architecture. The signed inequality
+follows from retaining their order in that assembly.
+
+Each axle can also declare its measured compressed and extended eye-to-eye
+lengths in mm, independently. At the sampled neutral position and through
+continuation, the fitted actuator must satisfy min ≤ ‖D₂−D₁‖ ≤ max for every
+entered bound. The 10⁻⁶ mm comparison tolerance is numerical. At a detected
+stop the prescribed rigid mechanism has exhausted its available travel and
+the requested corner fails. A supplied bound whose distance cannot be
+calculated also prevents acceptance. Blank bounds carry no hardware data.
+The model treats entered lengths as hard stops. It does not predict bump-rubber
+compression or contact force.
+
+**Rocker direction.** A direction d has no physical magnitude. The engine
+computes k = (d/max|dᵢ|)/‖d/max|dᵢ|‖ and rejects the zero vector. This
+retains scale invariance throughout the pose, damper derivative and
+rocker-carried U-bar pickup calculations, including very small representable
+direction vectors. A change of axis sense reverses the sign convention for
+reported rocker angles.
+
+### Installed setup as the new sweep origin
+
+The optional keyed upper-outboard shim pre-solve applies to a double wishbone
+with a fixed lower arm and centered rack. During the change, wheel center,
+spindle, tie-rod outer and any main-upright-carried pickup have one finite
+rotation R about the lower ball joint B. A main-body point and a direction
+therefore transport as B + R(P₀ − B) and R n₀ respectively. The upper ball
+joint is on the keyed adjustable block. Its motion is determined separately
+by the upper wishbone arcs and that block's displacement from the main body.
+The two outer ball joints can change separation during shim fitting.
+McCleery's [Part II, revised shim model](https://nickmccleery.com/posts/12-suspension-kinematic-simulation-part-2/#shim-solve-concept-v2)
+identifies this mechanism and the keyed faces. Rowe's MECH 410D report,
+printed p.15 Eq.14 (PDF 16), supplies a useful independent check on shared
+joint positions. The fixed lower arm and centered rack are declared setup
+conditions. They impose no chassis or tire equilibrium.
+
+An upper-arm pickup rotates about the actual fore/aft axis until its outer
+joint reaches the fitted upper ball joint. The lower-arm pickup remains fixed.
+For each setup continuation position, the rocker must still satisfy the
+original rod length on its connected branch; a measured damper stop still
+applies. An enabled, fully defined transverse bar must preserve the radius
+of its arm and the original drop-link length. Transport its pickup on the
+entered carrier before closing the bar. Both the reported eye-to-eye
+compression and the displayed rocker/bar angles subsequently use the
+installed neutral geometry as their zero. The motion ratio still uses
+damper shortening per wheel bump. All vectors and positions are in the
+original chassis frame. The fitted setup changes the wheel station and
+alignment, also changing the reference for track and local travel. Saved
+hardpoints and measured reference alignment retain their original meaning.
+
 For a separate bell crank, the pivot alone does not define its axis. An explicit
 nonzero axis direction k through the entered pivot O is required for new
 backend actuator results. Missing axis data makes the actuator unavailable;
@@ -145,6 +204,49 @@ same equations yield mm/deg when the caller supplies rates per degree of a
 declared pitch/roll rig motion; those units must not be relabeled mm/mm.
 
 ## Numerical and physical scope
+
+### Reachability of the entered assembly
+
+The [engineering audit](../../analysis/kinematics-review/README.md) identifies a
+closed endpoint separated from neutral by an open interval with no real
+solution. Milliken & Milliken §17.1 pp.608–609 identifies the physical
+wishbone/kingpin constraints. §17.5 p.633 places the conventional MacPherson
+steering axis through the top bearing and lower ball joint. McCleery Part III's
+wishbone-hold comparison establishes why freezing a wheel center's height can
+give a different experiment from locking an arm. The following reduction
+therefore applies only to a pure rack sweep with a physical axis for which
+rotation about the neutral kingpin preserves the prescribed hub height. This
+holds when the axis is vertical or the hub lies on the axis. All constraints
+still receive a rank and closure check. Other cases retain the six-coordinate
+spatial closure.
+
+For the fixed-axis family let the outer tie joint run on the circle
+`P = O + v cos(a) + w sin(a)`, with v its neutral radial vector and
+`w = k × v` for unit kingpin direction k. A rack anchor at
+`A = A0 + t q ey` spans the requested rack displacement q in mm as t ranges
+from 0 to 1. Expanding constant squared rod length in mm² gives
+`a1(t) cos(a) + b1(t) sin(a) = c1(t)`. The circular reach discriminant
+`D(t) = a1² + b1² − c1²` is quartic. D must remain positive, with a
+scale-relative numerical margin, along the whole interval to stay on the
+regular neutral arm branch. The existing fixed-axis steering construction
+tests the endpoints and stationary points of D. For regular solutions use its
+neutral-connected angular root as the trial rigid rotation. Wheel Z, both
+mounting points, link lengths, and all other model constraints still apply.
+
+For a general spatial path, a continuous regular square Jacobian cannot
+change determinant sign without crossing zero. Compare this sign at adjacent
+accepted samples. The first Newton correction at the old pose for the new
+command predicts its local change. Compare it with the observed translation
+and spatial rotation increment, both expressed in mm with the solver's
+rotation scaling. Adaptively bisect when the correction differs materially
+from this prediction or the increment turns through a large angle. Also
+bisect to localize closure, rank, and physical travel failures from the last
+accepted command. Finite adaptive samples supply local numerical evidence;
+they cannot certify an arbitrary six-coordinate path everywhere. A finite
+failure bracket reports resolved and unresolved commands, rather than a
+measured mechanical limit. Component residuals identify the largest length
+or position closure error. At a rank failure, the left singular vectors
+identify participating rows even if all geometric residuals are zero.
 
 The implementation uses finite proper rotations, exact local Jacobians,
 continuation from the entered assembly, scaled singular-value diagnostics and

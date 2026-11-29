@@ -55,12 +55,22 @@ def circle_contact(center, spindle, radius):
         return _unavailable(str(error))
 
 
-def instantaneous_screw_axis(center, linear, angular):
+def upright_marker_offsets(points):
+    """Current offsets of wheel center and locating joints carried by the upright."""
+    center = np.asarray(points["wheel_center"])
+    return np.asarray([np.asarray(point) - center for name, point in points.items()
+                       if name in ("wheel_center", "strut_bottom")
+                       or (name.endswith("_outer") and name != "actuation_outer")])
+
+
+def instantaneous_screw_axis(center, linear, angular, *, marker_offsets=None, condition_number=1.0):
     """Axis of the spatial twist v(P)=linear+angular cross (P-center).
 
     Nonzero screw pitch is retained. No finite axis is invented for translation.
     Axis direction changes sign if the tangent parameter is reversed; its line
-    and pitch do not. All values are plain JSON-compatible scalars/lists.
+    and pitch do not. For a numerically computed tangent, supply offsets from
+    the twist reference and its scaled Jacobian condition number. The ratio
+    |omega| * RMS marker spread / RMS marker speed is dimensionless.
     """
     try:
         c = _vector(center, "Twist reference point")
@@ -70,6 +80,20 @@ def instantaneous_screw_axis(center, linear, angular):
         if magnitude == 0:
             return _unavailable("Pure translation or zero motion has no unique finite instantaneous screw axis.",
                                 angularMagnitude=0.0, linearMagnitude=_norm(velocity))
+        if marker_offsets is not None:
+            offsets = np.asarray(marker_offsets, dtype=float)
+            if offsets.ndim != 2 or offsets.shape[1] != 3 or len(offsets) < 2 or not np.isfinite(offsets).all():
+                return _unavailable("Upright marker offsets are missing or invalid.")
+            if not math.isfinite(condition_number) or condition_number < 1:
+                return _unavailable("Tangent conditioning is unresolved.")
+            spread = np.linalg.norm(offsets - offsets.mean(axis=0)) / math.sqrt(len(offsets))
+            velocities = velocity + np.cross(omega, offsets)
+            speed = np.linalg.norm(velocities) / math.sqrt(len(offsets))
+            relative_floor = max(1e-8, 32 * np.finfo(float).eps * condition_number)
+            if spread == 0 or speed == 0 or magnitude * spread <= relative_floor * speed:
+                return _unavailable("Upright rotation is too small relative to marker motion to resolve a finite instantaneous axis.",
+                                    angularMagnitude=magnitude, markerSpanMm=float(spread),
+                                    relativeAngularThreshold=float(relative_floor))
         direction = omega / magnitude
         offset = np.cross(direction, velocity) / magnitude
         pitch = float(np.dot(direction, velocity) / magnitude)
@@ -89,7 +113,8 @@ def instantaneous_screw_axis(center, linear, angular):
 def axis_plane_intersection(axis, plane_point, plane_normal, *, parallel_tolerance=1e-10):
     """Intersection of a declared finite axis and plane, including parallel failure."""
     if not isinstance(axis, dict) or not axis.get("available"):
-        return _unavailable("A finite instantaneous axis is unavailable.")
+        return _unavailable(axis.get("reason", "A finite instantaneous axis is unavailable.")
+                            if isinstance(axis, dict) else "A finite instantaneous axis is unavailable.")
     try:
         point = _vector(axis["point"], "Axis point")
         direction = _unit(_vector(axis["direction"], "Axis direction"), "Axis direction")
@@ -184,7 +209,7 @@ def kinematic_pitch_center(front_axis, front_contact, rear_axis, rear_contact, *
                              "kinematic-pitch-center-three-plane", **kwargs)
 
 
-def steering_geometry(lower, upper, contact, spindle, side):
+def steering_geometry(lower, upper, contact, spindle, side, *, contact_reason=None):
     """Physical/declared steering line geometry at a circular support-point height.
 
     Caller must identify a real physical line or explicitly label a virtual one.
@@ -193,8 +218,6 @@ def steering_geometry(lower, upper, contact, spindle, side):
     try:
         lo = _vector(lower, "Lower steering-axis point")
         hi = _vector(upper, "Upper steering-axis point")
-        q = _vector(contact, "Support point")
-        n = _unit(_vector(spindle, "Spindle"), "Spindle")
         if side not in ("left", "right"):
             raise ValueError("Side must be left or right.")
         sign = -1.0 if side == "left" else 1.0
@@ -202,10 +225,17 @@ def steering_geometry(lower, upper, contact, spindle, side):
         # The line is unoriented geometrically; normalize its sense toward up.
         if direction[2] > 0:
             direction = -direction
-        angles = {"casterDeg": math.degrees(math.atan2(-direction[0], -direction[2])),
-                  "kingpinInclinationDeg": math.degrees(math.atan2(-sign * direction[1], -direction[2]))}
+        angles = {}
+        if math.hypot(direction[0], direction[2]) > 1e-10:
+            angles["casterDeg"] = math.degrees(math.atan2(-direction[0], -direction[2]))
+        if math.hypot(direction[1], direction[2]) > 1e-10:
+            angles["kingpinInclinationDeg"] = math.degrees(math.atan2(-sign * direction[1], -direction[2]))
         if abs(direction[2]) <= 1e-10:
             return _unavailable("Steering axis is horizontal; no unique support-height intersection.", **angles)
+        if contact is None:
+            return _unavailable(contact_reason or "An ideal tire support point is required for ground offsets.", **angles)
+        q = _vector(contact, "Support point")
+        n = _unit(_vector(spindle, "Spindle"), "Spindle")
         forward = sign * np.cross(n, _DOWN)
         if _norm(forward) <= 1e-12:
             return _unavailable("Wheel heading is undefined for a horizontal wheel circle.", **angles)
@@ -218,6 +248,7 @@ def steering_geometry(lower, upper, contact, spindle, side):
                 "axisGroundPoint": intersection.tolist(),
                 "mechanicalTrailMm": float(np.dot(intersection - q, forward)),
                 "scrubRadiusMm": float(np.dot(q - intersection, outward)),
+                "groundSeparationMm": _norm(intersection - q),
                 "referencePlaneZMm": float(q[2]),
                 "definition": "steering-line-at-circular-support-height"}
     except (TypeError, ValueError, OverflowError) as error:
