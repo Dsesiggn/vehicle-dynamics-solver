@@ -1580,11 +1580,11 @@ dialog::backdrop {
 }
 .hardpoint-actions {margin:0 0 14px;}
 #hardpoint-import {
-  width:min(680px, calc(100vw - 32px));
+  width:min(800px, calc(100vw - 32px));
   max-height:90vh;
   overflow-y:auto;
 }
-.hardpoint-import-file, .hardpoint-import-options, #hardpoint-mapping {
+.hardpoint-import-file, .hardpoint-import-options {
   display:grid;
   grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));
   align-items:end;
@@ -1593,7 +1593,17 @@ dialog::backdrop {
 .hardpoint-import-file {margin:18px 0;}
 .hardpoint-import-file input {max-width:100%;font:inherit;}
 #hardpoint-import .field {margin:0;font-size:12px;}
-.hardpoint-import-options:not(:empty), #hardpoint-mapping:not(:empty) {margin-bottom:12px;}
+.hardpoint-import-options:not(:empty) {margin-bottom:12px;}
+#hardpoint-assignments .table-scroll {max-height:45vh;}
+#hardpoint-assignments thead th {position:sticky;top:0;z-index:1;}
+#hardpoint-assignments td {vertical-align:middle;}
+#hardpoint-assignments td:nth-child(2) {min-width:130px;overflow-wrap:anywhere;}
+#hardpoint-assignments td:nth-child(3) {min-width:96px;}
+#hardpoint-assignments td:nth-child(4) {min-width:180px;}
+#hardpoint-assignments select[aria-invalid=true] {border-color:var(--error,#9c323d);}
+#hardpoint-assignment-pages {display:flex;align-items:center;gap:10px;margin-top:8px;font-size:12px;}
+#hardpoint-excluded {font-size:12px;margin-top:12px;}
+#hardpoint-excluded ul {max-height:150px;overflow:auto;}
 #hardpoint-import h3 {font-size:16px;margin:16px 0 4px;}
 #hardpoint-import-status {font-size:13px;font-weight:600;}
 #hardpoint-import-status:empty {display:none;}

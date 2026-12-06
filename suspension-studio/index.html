@@ -5,7 +5,7 @@
   <meta name="theme-color" content="#692f50"><title>Suspension Studio · Vehicle Dynamics</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23692f50'/%3E%3Cpath d='m8 10 12 22 12-22M14 10l6 11 6-11' stroke='white' fill='none' stroke-width='3'/%3E%3C/svg%3E">
   <script src="./src/theme.js?v=0.2.1"></script>
-  <link rel="stylesheet" href="./src/styles.css?v=0.4.1">
+  <link rel="stylesheet" href="./src/styles.css?v=0.4.2">
   <link rel="stylesheet" href="./src/kinematics-dashboard.css?v=0.4.0">
 </head>
 <body>
@@ -110,17 +110,23 @@
   <dialog id="library"><div class="dialog-heading"><div><span class="eyebrow">DESIGN LIBRARY</span><h2>Choose your starting point.</h2></div><button id="close-library" class="icon-button" aria-label="Close design library">×</button></div><p class="hint">Opening a design replaces the current draft. Save your changes first.</p><div id="presets"></div><h3 class="library-subtitle">Saved in this browser</h3><div id="saved-designs"></div><label class="button subtle import-label">↑ Import design JSON<input id="import-file" type="file" accept="application/json,.json" hidden></label><p id="library-error" role="alert"></p></dialog>
   <dialog id="hardpoint-import" aria-labelledby="import-hardpoints-title">
     <div class="dialog-heading"><h2 id="import-hardpoints-title">Import hardpoints</h2><button id="close-hardpoint-import" class="icon-button" type="button" aria-label="Close hardpoint import">×</button></div>
-    <p class="hint">Use one row per hardpoint with a name and X, Y, Z in millimeters. Coordinates describe the left suspension in SAE axes (+X forward, +Y right, +Z down). The optional axle column can identify front and rear rows in the same sheet.</p>
+    <p class="hint">Use one row per hardpoint with X, Y, Z in millimeters (+X forward, +Y right, +Z down). Studio mirrors one measured side of each axle. Label right-side rows using the Side column or a corner name such as “Rear Right”. Unmarked rows use the left side.</p>
     <div class="hardpoint-import-file">
       <label class="field" for="hardpoint-spreadsheet">Spreadsheet (.xlsx or .csv)<input type="file" id="hardpoint-spreadsheet" accept=".xlsx,.csv"></label>
       <button id="hardpoint-template" type="button" class="button subtle">Download current axle as CSV template</button>
     </div>
     <div class="hardpoint-import-options">
       <label id="hardpoint-sheet-field" class="field" hidden>Worksheet<select id="hardpoint-sheet"></select></label>
-      <label id="hardpoint-target-field" class="field" hidden>Target axle<select id="hardpoint-target"><option value="front">Front axle</option><option value="rear">Rear axle</option></select></label>
+      <label id="hardpoint-target-field" class="field" hidden>Default axle for unlabeled rows<select id="hardpoint-target"><option value="front">Front axle</option><option value="rear">Rear axle</option></select></label>
       <label id="hardpoint-source-frame-field" class="field" hidden>Origin used in file<select id="hardpoint-source-frame"><option value="">Select coordinate origin</option><option value="FRONT_AXLE">Front axle origin for all points</option><option value="AXLE_LOCAL">Each axle’s own origin</option></select></label>
+      <label id="hardpoint-source-side-field" class="field" hidden>Measurements to import<select id="hardpoint-source-side"><option value="">Select source side</option><option value="left">Use left side</option><option value="right">Use right side · mirror Y</option></select></label>
     </div>
-    <div id="hardpoint-mapping"></div>
+    <section id="hardpoint-assignments" hidden aria-labelledby="hardpoint-assignments-title">
+      <h3 id="hardpoint-assignments-title">Assign spreadsheet rows</h3>
+      <div class="table-scroll"><table><thead><tr><th scope="col">Row</th><th scope="col">Spreadsheet point</th><th scope="col">Axle</th><th scope="col">Studio hardpoint</th></tr></thead><tbody id="hardpoint-mapping"></tbody></table></div>
+      <div id="hardpoint-assignment-pages" hidden><button type="button" class="button subtle" id="hardpoint-assignment-previous">Previous rows</button><span id="hardpoint-assignment-range"></span><button type="button" class="button subtle" id="hardpoint-assignment-next">Next rows</button></div>
+    </section>
+    <details id="hardpoint-excluded" hidden><summary></summary><ul></ul></details>
     <p id="hardpoint-import-status" role="status" aria-live="polite"></p>
     <ul id="hardpoint-import-notes" hidden></ul>
     <ul id="hardpoint-import-errors" role="alert" hidden></ul>
@@ -132,5 +138,5 @@
   </dialog>
   <div id="toast" role="status" aria-live="polite"></div>
   </div>
-  <script src="./src/startup.js?v=0.4.1"></script>
+  <script src="./src/startup.js?v=0.4.2"></script>
 </body></html>

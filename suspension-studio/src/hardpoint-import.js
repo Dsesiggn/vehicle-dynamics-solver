@@ -1,6 +1,7 @@
 // Spreadsheet positions use SAE J670 Z-down and millimeters. Convert positions once
 // at the editor boundary. Resolve names against the selected axle's actual geometry.
 import {clone, hardpointLabel, validateDesign} from './model.js?v=0.4.0';
+import {mirrorPoint} from './coordinates.js';
 import {ARB_POINTS, newAntiRollBar} from './arb.js?v=0.2.7';
 import {axlePointToFront, frontPointToAxle} from './coordinate-frames.js?v=0.2.11';
 import {completeKinematicsSettings} from './kinematics-settings.js?v=0.4.0';
@@ -53,7 +54,7 @@ export function parseHardpointCsv(text) {
 const HEADERS = new Map(Object.entries({
   hardpoint:'point', point:'point', name:'point', key:'point', description:'point', hardpoint_name:'point',
   axle:'axle', side:'side', frame:'frame', hardpoint_frame:'frame', coordinate_frame:'frame',
-  coordinate_system:'system', coordinatesystem:'system', units:'units', unit:'units', length_unit:'units',
+  review_note:'review', coordinate_system:'system', coordinatesystem:'system', units:'units', unit:'units', length_unit:'units',
   x:'x', x_mm:'x', x_vehicle_mm:'frontX', x_axle_local_mm:'localX', y:'y', y_mm:'y', z:'z', z_mm:'z'
 }));
 
@@ -134,44 +135,133 @@ function destinations(axle) {
   return {options, known};
 }
 
-export function prepareHardpointImport(design, rows, {axle:targetAxle='', frame='', mapping={}}={}) {
-  const table = inspectHardpointTable(rows);
-  const result = {design:null, errors:[...table.errors], points:[], dimensions:[], notices:[], mappings:[]};
-  if (result.errors.length) return result;
-  const candidate = clone(design);
-  const c = table.columns, targets = new Map(), mapped = new Set(), pendingAxes = new Map();
-  const rawLabels = new Set();
-  for (const name of ['front','rear']) targets.set(name, destinations(candidate.axles[name]));
-  let skipped = 0;
+// Accept an explicit corner prefix in either order. Fore/aft attachment names
+// outside the corner prefix say nothing about the axle or the side of the car.
+function surveyLabel(source) {
+  const normalized = typeof source === 'string' ? source.trim().toLowerCase().replace(/[^a-z0-9]+/g,' ').trim() : '';
+  const match = /^(?:(front|rear) (left|right)|(left|right) (front|rear)) (.+)$/.exec(normalized);
+  const body = match?.[5] ?? normalized;
+  const arm = /^(uca|lca) (?:inner (front|fore|rear|aft)|(outer))$/.exec(body);
+  let key;
+  if (arm) {
+    const end = arm[2];
+    key = arm[1] + '_' + (arm[3] || (end === 'aft' || end === 'rear' ? 'rear' : 'front'));
+  }
+  const tie = /^(inner|outer) (?:steering|toe)(?: point)?$/.exec(body);
+  if (tie) key = 'tie_rod_' + tie[1];
+  return {axle:match?.[1] ?? match?.[4], side:match?.[2] ?? match?.[3], body, key};
+}
+
+const SKIP = '__skip__';
+
+function allocateRows(design, rows, table, {axle:defaultAxle='', sourceSide='', rowAssignments={}, mapping={}}, result) {
+  const targets = new Map(['front','rear'].map(axle => [axle, destinations(design.axles[axle])]));
+  const c = table.columns;
+  const legacyCounts = new Map();
   for (let i = table.headerIndex + 1; i < rows.length; i++) {
-    const row = rows[i];
-    if (row.every(empty)) continue;
+    const cells = rows[i];
+    if (cells.every(empty)) continue;
+    const row = i + 1;
+    const source = typeof cells[c.point] === 'string' ? cells[c.point].trim() : '';
+    const survey = surveyLabel(source);
+    const edit = Object.hasOwn(rowAssignments,row) ? rowAssignments[row] : {};
+    const declaredAxle = c.axle === undefined ? '' : identifier(cells[c.axle]);
+    const axle = edit.axle ?? (declaredAxle || survey.axle || (c.axle === undefined ? defaultAxle : ''));
+    const side = c.side === undefined ? (survey.side ?? 'left') : identifier(cells[c.side]);
+    const target = targets.get(axle);
+    const name = identifier(source);
+    const autoKey = target?.known.get(name) || target?.known.get(identifier(survey.body))
+      || (target?.known.has(survey.key) ? survey.key : '');
+    const options = target?.options ?? [];
+    const entry = {row, axle, declaredAxle, source, side, key:edit.key ?? autoKey, options, errors:[], excluded:false};
+    if (!name) entry.errors.push('Enter a hardpoint name.');
+    if (!target) entry.errors.push('Choose a front or rear axle.');
+    if (declaredAxle && survey.axle && declaredAxle !== survey.axle && !edit.axle)
+      entry.errors.push('The description and Axle column disagree. Choose the target axle for this row.');
+    entry.sideIssue = !['left','right'].includes(side) || Boolean(survey.side && survey.side !== side);
+    if (entry.sideIssue)
+      entry.errors.push('Check the source side in the worksheet or skip this row.');
+    else result.sideSelection[side]++;
+    // Keep the original unambiguous name-based API for old import callers.
+    // New interactive edits are addressed only by their actual worksheet row.
+    entry.legacyId = axle + ':' + name;
+    legacyCounts.set(entry.legacyId,(legacyCounts.get(entry.legacyId) ?? 0) + 1);
+    result.assignments.push(entry);
+  }
+  const sides = result.sideSelection;
+  sides.required = sides.right > 0;
+  sides.selected = sides.required ? sourceSide : 'left';
+  if (sides.required && !['left','right'].includes(sides.selected)) {
+    result.errors.push('Choose the measured side to use for the symmetric suspension.');
+    return;
+  }
+
+  const claims = new Map();
+  let excluded = 0;
+  for (const entry of result.assignments) {
+    // A mismatched side tag still needs review even if the tag would exclude it.
+    if (!entry.sideIssue && entry.side !== sides.selected) {
+      entry.excluded = true;
+      excluded++;
+      continue;
+    }
+    if (!entry.key && legacyCounts.get(entry.legacyId) === 1 && Object.hasOwn(mapping,entry.legacyId))
+      entry.key = mapping[entry.legacyId];
+    if (!entry.key || Object.hasOwn(mapping,entry.legacyId))
+      result.mappings.push({id:entry.legacyId, source:entry.source, axle:entry.axle,
+        options:[...entry.options,{value:SKIP,label:'Skip this source point'}]});
+    if (entry.key === SKIP) {entry.errors = []; continue;}
+    if (!entry.options.some(o => o.value === entry.key)) {
+      entry.errors.push('Choose a hardpoint on this axle or skip this row.');
+      continue;
+    }
+    const id = entry.axle + ':' + entry.key;
+    if (!claims.has(id)) claims.set(id,[]);
+    claims.get(id).push(entry);
+  }
+  if (excluded) result.notices.push(`${excluded} ${sides.selected === 'left' ? 'right' : 'left'}-side rows excluded by your source-side choice.`);
+  if (sides.selected === 'right') result.notices.push('Right-side positions are reflected into the stored left corner by reversing Y.');
+  for (const entries of claims.values()) {
+    if (entries.length === 1) continue;
+    const {axle,key} = entries[0], label = entries[0].options.find(o=>o.value===key).label;
+    const message = `Rows ${entries.map(e=>e.row).join(', ')} use the same destination: ${axle} ${label}. Change an assignment or skip a row.`;
+    result.errors.push(message);
+    for (const e of entries) e.conflict = message;
+  }
+}
+
+export function prepareHardpointImport(design, rows, settings={}) {
+  const table = inspectHardpointTable(rows);
+  const result = {design:null,errors:[...table.errors],points:[],dimensions:[],notices:[],mappings:[],assignments:[],
+    sideSelection:{required:false,selected:'',left:0,right:0}};
+  if (result.errors.length) return result;
+  allocateRows(design,rows,table,settings,result);
+  if (result.sideSelection.required && !['left','right'].includes(result.sideSelection.selected)) return result;
+  const candidate = clone(design), c = table.columns, mapped = new Set(), pendingAxes = new Map();
+  let skipped = 0;
+  for (const entry of result.assignments) {
+    const {row, source, axle, side, key} = entry;
+    if (entry.excluded) continue;
+    if (key === SKIP) {skipped++; continue;}
+    const cells = rows[row - 1];
+    if (c.review !== undefined && typeof cells[c.review] === 'string' && cells[c.review].trim())
+      result.notices.push(`Row ${row} (${source}): ${cells[c.review].trim()}`);
+    if (entry.errors.length) {
+      result.errors.push(...entry.errors.map(e => `Row ${row} (${source}): ${e}`));
+      continue;
+    }
+    if (entry.conflict) continue;
     try {
-      const axle = c.axle === undefined ? targetAxle : identifier(row[c.axle]);
-      if (!targets.has(axle)) throw new Error('Choose a front or rear axle or supply it in the Axle column.');
-      if (c.side !== undefined && identifier(row[c.side]) !== 'left') throw new Error('Studio stores left-side geometry. Supply left-side rows.');
-      if (c.system !== undefined && identifier(row[c.system]) !== 'sae_j670_z_down') throw new Error('Expected SAE_J670_Z_DOWN coordinates.');
-      if (c.units !== undefined && identifier(row[c.units]) !== 'mm') throw new Error('Expected coordinates in mm.');
-      const source = row[c.point], name = identifier(source);
-      if (!name) throw new Error('Enter a hardpoint name.');
-      const id = axle + ':' + name;
-      if (rawLabels.has(id)) throw new Error(`Duplicate source hardpoint “${source}” on the ${axle} axle.`);
-      rawLabels.add(id);
-      const {options,known} = targets.get(axle);
-      let key = known.get(name);
-      if (!key) {
-        result.mappings.push({id, source, axle, options:[...options, {value:'__skip__', label:'Skip this source point'}]});
-        key = Object.hasOwn(mapping,id) ? mapping[id] : '';
-        if (key === '__skip__') { skipped++; continue; }
-        if (!options.some(o => o.value === key)) throw new Error(`Choose a destination for “${source}” on the ${axle} axle, or explicitly skip it.`);
-      }
-      const dest = axle + ':' + key;
-      if (mapped.has(dest)) throw new Error(`Two rows map to ${axle} ${key}. Each destination must be unique.`);
-      const {local,front} = rowPosition(row,c,frame,axle,candidate.wheelbase);
-      const label = options.find(o => o.value === key).label;
+      if (c.system !== undefined && identifier(cells[c.system]) !== 'sae_j670_z_down') throw new Error('Expected SAE_J670_Z_DOWN coordinates.');
+      if (c.units !== undefined && identifier(cells[c.units]) !== 'mm') throw new Error('Expected coordinates in mm.');
+      const position = rowPosition(cells,c,settings.frame,axle,candidate.wheelbase);
+      const local = side === 'right' ? mirrorPoint(position.local) : position.local;
+      const front = side === 'right' ? mirrorPoint(position.front) : position.front;
+      const label = entry.options.find(o => o.value === key).label;
       const a = candidate.axles[axle];
       if (key === AXIS_POINT) pendingAxes.set(axle,local);
       else if (key.startsWith('arb.')) {
+        if (local[1] > 0) throw new Error(`${source} gives Y = ${local[1]} mm for the stored left U-bar. Check the measured side and Y coordinate or skip this row.`);
         a.antiRollBar ??= newAntiRollBar();
         if (!a.antiRollBar.enabled) result.notices.push(`The ${axle} U-bar will be enabled for the imported ARB points.`);
         a.antiRollBar.enabled = true;
@@ -181,10 +271,11 @@ export function prepareHardpointImport(design, rows, {axle:targetAxle='', frame=
         if (key === 'wheel_center') a.track = -2 * local[1];
         if (key === 'tie_rod_inner') a.rackLength = -2 * local[1];
       }
-      mapped.add(dest);
-      result.points.push({row:i + 1, axle, key, label, source, front});
+      mapped.add(axle + ':' + key);
+      result.points.push({row, axle, key, label, source, front});
     } catch (error) {
-      result.errors.push(`Row ${i + 1}: ${error.message}`);
+      entry.errors.push(error.message);
+      result.errors.push(`Row ${row}: ${error.message}`);
     }
   }
   if (skipped) result.notices.push(`${skipped} source row(s) explicitly skipped.`);

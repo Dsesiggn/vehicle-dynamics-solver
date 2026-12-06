@@ -1,4 +1,4 @@
-import {hardpointTemplateCsv, inspectHardpointTable, parseHardpointCsv, prepareHardpointImport} from './hardpoint-import.js?v=0.4.1';
+import {hardpointTemplateCsv, inspectHardpointTable, parseHardpointCsv, prepareHardpointImport} from './hardpoint-import.js?v=0.4.2';
 
 const byId = id => document.getElementById(id);
 const axleName = axle => axle === 'front' ? 'Front' : 'Rear';
@@ -18,19 +18,28 @@ export function attachHardpointImport({getDesign, getAxle, pendingIssue, apply})
   const fileInput = byId('hardpoint-spreadsheet');
   const sheet = byId('hardpoint-sheet');
   const frame = byId('hardpoint-source-frame');
+  const sourceSide = byId('hardpoint-source-side');
   const target = byId('hardpoint-target');
   const mappingFields = byId('hardpoint-mapping');
   const status = byId('hardpoint-import-status');
   const applyButton = byId('apply-hardpoint-import');
-  let generation = 0, workbook = null, rows = null, mapping = Object.create(null);
+  let generation = 0, workbook = null, rows = null;
+  let rowAssignments = Object.create(null), page = 0;
+  const pageSize = 50;
 
   function clearSheet() {
     rows = null;
-    mapping = Object.create(null);
+    rowAssignments = Object.create(null);
+    page = 0;
     frame.value = '';
+    sourceSide.value = '';
     target.value = getAxle();
     byId('hardpoint-source-frame-field').hidden = true;
     byId('hardpoint-target-field').hidden = true;
+    byId('hardpoint-source-side-field').hidden = true;
+    byId('hardpoint-assignments').hidden = true;
+    byId('hardpoint-excluded').hidden = true;
+    byId('hardpoint-excluded').open = false;
     byId('hardpoint-import-preview').hidden = true;
     byId('hardpoint-import-rows').replaceChildren();
     mappingFields.replaceChildren();
@@ -40,27 +49,75 @@ export function attachHardpointImport({getDesign, getAxle, pendingIssue, apply})
     applyButton.disabled = true;
   }
 
-  function setMappingFields(mappings) {
-    // Keep focus when a choice updates the preview.
-    const previous = document.activeElement?.dataset.mapping;
-    mappingFields.replaceChildren();
-    for (const entry of mappings) {
-      const label = document.createElement('label');
-      label.className = 'field';
-      label.append(`${axleName(entry.axle)} · ${entry.source}`);
-      const select = document.createElement('select');
-      select.dataset.mapping = entry.id;
-      select.add(new Option('Choose destination', ''));
-      for (const option of entry.options) select.add(new Option(option.label, option.value));
-      select.value = mapping[entry.id] || '';
-      label.append(select);
-      mappingFields.append(label);
-      if (entry.id === previous) select.focus({preventScroll:true});
+  function rowSelect(cell, entry, field, label) {
+    const select = document.createElement('select');
+    select.dataset.row = String(entry.row);
+    select.dataset.field = field;
+    select.setAttribute('aria-label', `Row ${entry.row}, ${entry.source}, ${label}`);
+    cell.append(select);
+    return select;
+  }
+
+  function setMappingFields(assignments) {
+    const included = assignments.filter(entry => !entry.excluded);
+    const occupied = new Map();
+    for (const entry of included) {
+      if (!entry.axle || !entry.key || entry.key === '__skip__') continue;
+      const dest = entry.axle + ':' + entry.key;
+      if (!occupied.has(dest)) occupied.set(dest, []);
+      occupied.get(dest).push(entry.row);
     }
+    const previous = document.activeElement?.dataset;
+    const fragment = document.createDocumentFragment();
+    let restoreFocus;
+    page = Math.max(0, Math.min(page, Math.ceil(included.length / pageSize) - 1));
+    const start = page * pageSize;
+    const end = Math.min(start + pageSize, included.length);
+    for (const entry of included.slice(start, end)) {
+      const tr = document.createElement('tr');
+      tr.insertCell().textContent = entry.row;
+      tr.insertCell().textContent = entry.source;
+      const axle = rowSelect(tr.insertCell(), entry, 'axle', 'target axle');
+      axle.add(new Option('Choose axle', ''));
+      axle.add(new Option('Front', 'front'));
+      axle.add(new Option('Rear', 'rear'));
+      axle.value = entry.axle || '';
+      const key = rowSelect(tr.insertCell(), entry, 'key', 'Studio hardpoint');
+      key.add(new Option('Choose hardpoint', ''));
+      for (const option of entry.options) {
+        const other = occupied.get(entry.axle + ':' + option.value)?.filter(row => row !== entry.row);
+        const hint = other?.length ? ` · also row ${other.slice(0, 2).join(', ')}${other.length > 2 ? '…' : ''}` : '';
+        key.add(new Option(option.label + hint, option.value));
+      }
+      if (!entry.options.some(option => option.value === '__skip__')) key.add(new Option('Skip this row', '__skip__'));
+      key.value = entry.key || '';
+      if (entry.key && !key.value) {
+        key.add(new Option(`${entry.key} · unavailable on this axle`, entry.key));
+        key.value = entry.key;
+      }
+      if (entry.conflict || entry.errors?.length) {
+        key.setAttribute('aria-invalid', 'true');
+        key.title = entry.conflict || entry.errors.join(' ');
+      }
+      if (previous?.row === String(entry.row)) restoreFocus = previous.field === 'axle' ? axle : key;
+      fragment.append(tr);
+    }
+    mappingFields.replaceChildren(fragment);
+    restoreFocus?.focus({preventScroll:true});
+    byId('hardpoint-assignments').hidden = included.length === 0;
+    byId('hardpoint-assignment-pages').hidden = included.length <= pageSize;
+    byId('hardpoint-assignment-range').textContent = `${start + 1}–${end} of ${included.length}`;
+    byId('hardpoint-assignment-previous').disabled = start === 0;
+    byId('hardpoint-assignment-next').disabled = end >= included.length;
+    const excluded = assignments.filter(entry => entry.excluded);
+    const detail = byId('hardpoint-excluded');
+    detail.hidden = excluded.length === 0;
+    detail.querySelector('summary').textContent = `Excluded source rows (${excluded.length})`;
+    showList(detail.querySelector('ul'), excluded.map(entry => `Row ${entry.row} · ${entry.source} · ${entry.side}`));
   }
 
   function prepare() {
-    return prepareHardpointImport(getDesign(), rows, {axle:target.value, frame:frame.value, mapping});
+    return prepareHardpointImport(getDesign(), rows, {axle:target.value, frame:frame.value, sourceSide:sourceSide.value, rowAssignments});
   }
 
   function renderPreview() {
@@ -71,7 +128,8 @@ export function attachHardpointImport({getDesign, getAxle, pendingIssue, apply})
     byId('hardpoint-source-frame-field').hidden = !needsOrigin;
     if (needsOrigin && !frame.value) {
       applyButton.disabled = true;
-      mappingFields.replaceChildren();
+      setMappingFields([]);
+      byId('hardpoint-source-side-field').hidden = true;
       showList(byId('hardpoint-import-notes'), []);
       showList(byId('hardpoint-import-errors'), []);
       byId('hardpoint-import-preview').hidden = true;
@@ -79,11 +137,21 @@ export function attachHardpointImport({getDesign, getAxle, pendingIssue, apply})
       return;
     }
     const preview = prepare();
+    const side = preview.sideSelection;
+    byId('hardpoint-source-side-field').hidden = !side?.required;
+    if (side?.required) {
+      for (const option of sourceSide.options) {
+        if (!option.value) continue;
+        const count = side[option.value];
+        option.textContent = `${option.value === 'left' ? 'Use left' : 'Use right · mirror Y'} (${count} rows)`;
+        option.disabled = count === 0;
+      }
+    }
     const issue = pendingIssue();
     const errors = issue ? [...preview.errors, issue] : preview.errors;
-    setMappingFields(preview.mappings);
+    setMappingFields(side?.required && !sourceSide.value ? [] : preview.assignments);
     showList(byId('hardpoint-import-errors'), errors);
-    const changes = preview.dimensions.map(d => `${axleName(d.axle)} ${d.label} · ${formatMm(d.before)} → ${formatMm(d.after)} mm`);
+    const changes = preview.dimensions.map(d => `${axleName(d.axle)} ${d.label} · ${Number(d.before.toFixed(4))} → ${Number(d.after.toFixed(4))} mm`);
     showList(byId('hardpoint-import-notes'), [...preview.notices, ...changes]);
     const body = byId('hardpoint-import-rows');
     body.replaceChildren();
@@ -169,14 +237,18 @@ export function attachHardpointImport({getDesign, getAxle, pendingIssue, apply})
   dialog.addEventListener('close', () => { generation++; });
   fileInput.addEventListener('change', readFile);
   sheet.addEventListener('change', readSheet);
+  sourceSide.addEventListener('change', () => { page = 0; renderPreview(); });
   frame.addEventListener('change', renderPreview);
   target.addEventListener('change', renderPreview);
   mappingFields.addEventListener('change', event => {
-    const id = event.target.dataset.mapping;
-    if (!id) return;
-    mapping[id] = event.target.value;
+    const {row, field} = event.target.dataset;
+    if (!row || !['axle','key'].includes(field)) return;
+    rowAssignments[row] ??= {};
+    rowAssignments[row][field] = event.target.value;
     renderPreview();
   });
+  byId('hardpoint-assignment-previous').addEventListener('click', () => { page--; renderPreview(); });
+  byId('hardpoint-assignment-next').addEventListener('click', () => { page++; renderPreview(); });
   applyButton.addEventListener('click', () => {
     if (!rows || applyButton.disabled) return;
     const preview = prepare();
