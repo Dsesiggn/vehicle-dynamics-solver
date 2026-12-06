@@ -59,6 +59,22 @@ Read the [governing equations and rig conventions](docs/KINEMATICS-DASHBOARD.md)
 
 ## Hardpoint editing and live preview
 
+### Import hardpoints from Excel or CSV
+
+Open **Define hardpoints → Import spreadsheet** and choose an `.xlsx` workbook or a comma-separated `.csv`. Select the worksheet if the workbook contains several. **Download current axle as CSV template** gives you the current point names and coordinates for the selected topology. You can replace just the rows you want to change.
+
+| Axle | Side | Hardpoint | X_mm | Y_mm | Z_mm | Coordinate_system | Frame |
+| --- | --- | --- | ---: | ---: | ---: | --- | --- |
+| rear | left | wheel_center | -1530 | -608.05 | -203.2 | SAE_J670_Z_DOWN | FRONT_AXLE |
+
+Use numeric cells (or ASCII minus signs in CSV). The example uses a 1530 mm wheelbase. Choose that wheelbase in Studio before importing that design. `FRONT_AXLE` means the ground datum at the front axle. `AXLE_LOCAL` means the ground datum at each axle. At the rear, `X_local = X_front + wheelbase`. The preview always shows front-origin coordinates. Y and Z retain their values in both frames. [Coordinate contract](docs/COORDINATES.md)
+
+The minimum header is `Hardpoint,X,Y,Z`. The dialog lets you choose the axle and the frame when omitted. Supply left-side positions in millimeters, with +X forward, +Y right, and +Z down. A single sheet can contain both axles using the `Axle` column. Export formula-based coordinates as values. Each row needs a complete XYZ position.
+
+Review any unmapped names, the proposed track and rack widths, and the positions. Choose a destination or explicitly skip each unresolved name. **Apply hardpoints** updates the editor and live geometry together. Use **Save design** to keep the result. An error in either axle blocks the entire import.
+
+The original CR26 axle-local CSV can be imported directly. Its `rocker_axis_pt` supplies a second position on the axis. Studio calculates the direction from the **imported** `rocker_pivot` to that point. For `arb_pivot`, choose the surveyed bar bend or bearing. For the two spring-eye rows, choose the corresponding damper eyes only if those joints are shared on the actual assembly. Importing ARB points enables their display. Rig alignment, component attachments, wheelbase, and unlisted positions come from the open design.
+
 **Define hardpoints** places the coordinate table beside the live preview on desktop. Use **Front hardpoints** and **Rear hardpoints** to select the axle, and **Configure vehicle** to return to dimensions and topology. Accepted coordinate changes update and reframe the preview immediately. Coordinates are not rounded to two decimal places by the editor.
 
 **All coordinate inputs use the front-axle origin.** The front datum is `[0,0,0]`; the rear datum is `[-wheelbase,0,0]`. With a 1530 mm wheelbase, enter X = −1530 mm for a rear point at the nominal rear-axle station. The preview shows the selected axle at its assembly position and marks both datums. Y remains positive right and Z positive down.

@@ -5,7 +5,7 @@
   <meta name="theme-color" content="#692f50"><title>Suspension Studio · Vehicle Dynamics</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23692f50'/%3E%3Cpath d='m8 10 12 22 12-22M14 10l6 11 6-11' stroke='white' fill='none' stroke-width='3'/%3E%3C/svg%3E">
   <script src="./src/theme.js?v=0.2.1"></script>
-  <link rel="stylesheet" href="./src/styles.css?v=0.4.0">
+  <link rel="stylesheet" href="./src/styles.css?v=0.4.1">
   <link rel="stylesheet" href="./src/kinematics-dashboard.css?v=0.4.0">
 </head>
 <body>
@@ -46,7 +46,8 @@
       <div class="workspace-grid">
         <div class="configuration">
           <section id="hardpoints-panel" class="panel detail-panel" hidden aria-labelledby="hardpoint-heading">
-            <div class="section-title"><div><h2 id="hardpoint-heading">Hardpoint editor <span id="hardpoint-axle"></span></h2><p id="hardpoint-frame-note" class="hint">All XYZ inputs use the front-axle ground origin. SAE J670 Z-down · +X forward · +Y right · +Z down · mm.</p></div><button id="regenerate" type="button" class="button subtle">Reset axle geometry</button></div>
+            <div class="section-title"><div><h2 id="hardpoint-heading">Hardpoint editor <span id="hardpoint-axle"></span></h2><p id="hardpoint-frame-note" class="hint">All XYZ inputs use the front-axle ground origin. SAE J670 Z-down · +X forward · +Y right · +Z down · mm.</p></div></div>
+            <div class="hardpoint-actions"><button id="open-hardpoint-import" type="button" class="button primary" aria-haspopup="dialog">Import spreadsheet</button><button id="regenerate" type="button" class="button subtle">Reset axle geometry</button></div>
             <div class="segmented axle-tabs hardpoint-axle-tabs" role="tablist" aria-label="Edit axle hardpoints"><button role="tab" type="button" id="front-hardpoints-tab" aria-selected="true" data-axle="front">Front hardpoints</button><button role="tab" type="button" id="rear-hardpoints-tab" aria-selected="false" data-axle="rear">Rear hardpoints</button></div>
             <div class="hardpoint-feedback"><p id="hardpoint-status" class="hint" role="status" aria-live="polite"></p><button id="discard-hardpoint-edits" type="button" class="button subtle" hidden>Discard unaccepted edits</button></div>
             <div class="table-scroll"><table><thead><tr><th scope="col">Hardpoint</th><th scope="col">X · forward</th><th scope="col">Y · right</th><th scope="col">Z · down</th><th scope="col">Attachment</th></tr></thead><tbody id="hardpoint-rows"></tbody></table></div>
@@ -107,7 +108,29 @@
     </main>
   </div>
   <dialog id="library"><div class="dialog-heading"><div><span class="eyebrow">DESIGN LIBRARY</span><h2>Choose your starting point.</h2></div><button id="close-library" class="icon-button" aria-label="Close design library">×</button></div><p class="hint">Opening a design replaces the current draft. Save your changes first.</p><div id="presets"></div><h3 class="library-subtitle">Saved in this browser</h3><div id="saved-designs"></div><label class="button subtle import-label">↑ Import design JSON<input id="import-file" type="file" accept="application/json,.json" hidden></label><p id="library-error" role="alert"></p></dialog>
+  <dialog id="hardpoint-import" aria-labelledby="import-hardpoints-title">
+    <div class="dialog-heading"><h2 id="import-hardpoints-title">Import hardpoints</h2><button id="close-hardpoint-import" class="icon-button" type="button" aria-label="Close hardpoint import">×</button></div>
+    <p class="hint">Use one row per hardpoint with a name and X, Y, Z in millimeters. Coordinates describe the left suspension in SAE axes (+X forward, +Y right, +Z down). The optional axle column can identify front and rear rows in the same sheet.</p>
+    <div class="hardpoint-import-file">
+      <label class="field" for="hardpoint-spreadsheet">Spreadsheet (.xlsx or .csv)<input type="file" id="hardpoint-spreadsheet" accept=".xlsx,.csv"></label>
+      <button id="hardpoint-template" type="button" class="button subtle">Download current axle as CSV template</button>
+    </div>
+    <div class="hardpoint-import-options">
+      <label id="hardpoint-sheet-field" class="field" hidden>Worksheet<select id="hardpoint-sheet"></select></label>
+      <label id="hardpoint-target-field" class="field" hidden>Target axle<select id="hardpoint-target"><option value="front">Front axle</option><option value="rear">Rear axle</option></select></label>
+      <label id="hardpoint-source-frame-field" class="field" hidden>Origin used in file<select id="hardpoint-source-frame"><option value="">Select coordinate origin</option><option value="FRONT_AXLE">Front axle origin for all points</option><option value="AXLE_LOCAL">Each axle’s own origin</option></select></label>
+    </div>
+    <div id="hardpoint-mapping"></div>
+    <p id="hardpoint-import-status" role="status" aria-live="polite"></p>
+    <ul id="hardpoint-import-notes" hidden></ul>
+    <ul id="hardpoint-import-errors" role="alert" hidden></ul>
+    <div id="hardpoint-import-preview" hidden>
+      <h3>Coordinates in the editor</h3><p class="hint">Millimeters from the front axle origin. Only the listed points and associated dimensions will be updated.</p>
+      <div class="table-scroll"><table><thead><tr><th scope="col">Axle</th><th scope="col">Hardpoint</th><th scope="col">X</th><th scope="col">Y</th><th scope="col">Z</th></tr></thead><tbody id="hardpoint-import-rows"></tbody></table></div>
+    </div>
+    <div class="hardpoint-import-actions"><button id="cancel-hardpoint-import" type="button" class="button subtle">Cancel</button><button id="apply-hardpoint-import" type="button" class="button primary" disabled>Apply hardpoints</button></div>
+  </dialog>
   <div id="toast" role="status" aria-live="polite"></div>
   </div>
-  <script src="./src/startup.js?v=0.4.0"></script>
+  <script src="./src/startup.js?v=0.4.1"></script>
 </body></html>

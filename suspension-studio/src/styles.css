@@ -1572,6 +1572,42 @@ dialog::backdrop {
 .hardpoint-axle-tabs {
   margin-bottom:14px;
 }
+.hardpoint-actions, .hardpoint-import-actions {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+}
+.hardpoint-actions {margin:0 0 14px;}
+#hardpoint-import {
+  width:min(680px, calc(100vw - 32px));
+  max-height:90vh;
+  overflow-y:auto;
+}
+.hardpoint-import-file, .hardpoint-import-options, #hardpoint-mapping {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));
+  align-items:end;
+  gap:12px;
+}
+.hardpoint-import-file {margin:18px 0;}
+.hardpoint-import-file input {max-width:100%;font:inherit;}
+#hardpoint-import .field {margin:0;font-size:12px;}
+.hardpoint-import-options:not(:empty), #hardpoint-mapping:not(:empty) {margin-bottom:12px;}
+#hardpoint-import h3 {font-size:16px;margin:16px 0 4px;}
+#hardpoint-import-status {font-size:13px;font-weight:600;}
+#hardpoint-import-status:empty {display:none;}
+#hardpoint-import-notes, #hardpoint-import-errors {
+  font-size:12px;
+  line-height:1.6;
+  padding-left:20px;
+  overflow-wrap:anywhere;
+}
+#hardpoint-import-errors {color:var(--error, #9c323d);}
+#hardpoint-import-preview .table-scroll {max-height:260px;overflow:auto;}
+#hardpoint-import-preview td {font-variant-numeric:tabular-nums;}
+#hardpoint-import-preview th:nth-child(n+3), #hardpoint-import-preview td:nth-child(n+3) {text-align:right;}
+.hardpoint-import-actions {justify-content:flex-end;margin-top:20px;}
 .hardpoint-axle-tabs button {
   min-height:38px;
   font-size:12px;

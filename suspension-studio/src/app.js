@@ -5,6 +5,7 @@ import {solveAxle} from './solver.js?v=0.2.12';
 import {SuspensionViewer} from './viewer.js?v=0.4.0';
 import {steeringAxisGeometry} from './steering-axis.js?v=0.4.0';
 import {evaluateHardpointEdits} from './hardpoint-edits.js?v=0.2.12';
+import {attachHardpointImport} from './hardpoint-import-dialog.js?v=0.4.1';
 import {axlePointToFront,frontPointToAxle} from './coordinate-frames.js?v=0.2.11';
 import {ARB_POINTS,newAntiRollBar,arbComplete,arbPreviewGeometry} from './arb.js?v=0.2.7';
 import {OBSTACLE_TYPES,newObstacles,obstacleComplete} from './obstacles.js?v=0.2.5';
@@ -12,6 +13,7 @@ import {evaluateHeavePosition,scanHeaveTravel} from './interference.js?v=0.2.12'
 const $=id=>document.getElementById(id);
 let design=newDesign(),active='front',saved=[],rejected=[],libraryNotice='',storageReadable=true,bump=0,rack=0,heavePosition=0,heavePreviewActive=false,lastHeaveScan=null,toastTimer,dirty=false;
 let hardpointDrafts={},hardpointMessages={};
+let importPendingIssue='';
 try {
   const library=readLibrary(localStorage);saved=library.saved;rejected=library.rejected;
   if(library.migrated)libraryNotice=`Converted ${library.migrated} saved design(s) to SAE J670 Z-down. Original v1 storage is retained.`;
@@ -26,6 +28,22 @@ const dashboard=createKinematicsDashboard($('kinematics-dashboard'),{
   onInputsEdited:()=>markDirty(),
   onPoseChange:()=>{$('legacy-motion').open=false;update();},
   onAxleChange:axle=>{active=axle;fields();update();},
+});
+attachHardpointImport({
+  getDesign:()=>design,
+  getAxle:()=>active,
+  pendingIssue:()=>importPendingIssue,
+  apply:preview=>{
+    design=preview.design;
+    const axles=[...new Set(preview.points.map(point=>point.axle))];
+    if(axles.length===1) active=axles[0];
+    for(const axle of axles){
+      const count=preview.points.filter(point=>point.axle===axle).length;
+      hardpointMessages[axle]=`Applied ${count} spreadsheet hardpoint${count===1?'':'s'} to the ${axle} axle. Live preview updated.`;
+    }
+    resetMotion();markDirty();fields();update();
+    toast('Spreadsheet applied. Save the design to keep these coordinates.');
+  },
 });
 function leaveDashboard() {
   exploring=false;document.querySelector('main').classList.remove('exploring-kinematics');
@@ -115,6 +133,7 @@ function update() {
   const invalidInput=[...document.querySelectorAll('input[type=number]')].find(input=>!input.disabled&&(input.dataset.kinematicsInput?(input.dataset.kinSetting&&!input.checkValidity()):(!(input.dataset.arbPoint||input.dataset.obstacleField||input.dataset.linkOd||input.dataset.tireWidth)&&input.value===''||!input.checkValidity())));
   const invalidField=!!invalidInput||pendingAxles.length>0||dashboard.hasPendingInputs(),invalidInputLabel=invalidInput?(invalidInput.getAttribute('aria-label')||title(invalidInput.id||'numeric input')):'';
   const inputIssue=pendingIssues.length?pendingIssues.join(' '):invalidInput?`Enter a valid number for ${invalidInputLabel} before solving motion.`:dashboard.hasPendingInputs()?'Correct or discard unaccepted kinematics model inputs before saving or solving.':'';
+  importPendingIssue = invalidField ? `Finish or discard the pending editor input before applying a spreadsheet. ${inputIssue}` : '';
   if(invalidField)lastHeaveScan=null;
   dashboard.sync({valid:!errors.length&&!invalidField,activeAxle:active});
   const dashboardPose=exploring&&!$('legacy-motion').open?dashboard.getPose(active):null;
