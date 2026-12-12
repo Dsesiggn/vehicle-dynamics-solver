@@ -55,7 +55,7 @@ function scenario(name, route, exercise) {
       } finally {
         if (coverageDir) {
           await collectCoverage();
-          const file = path.join(coverageDir, name.split(' ')[0] + '.json');
+          const file = path.join(coverageDir, encodeURIComponent(name) + '.json');
           await fs.writeFile(file, JSON.stringify({result}));
         }
       }
@@ -215,3 +215,8 @@ scenario('steering linkage sweep and plan view', '/suspension-studio/steering.ht
   await page.locator('#steering-mode-plan').click();
   await page.locator('#steering-plan-scene').waitFor({state:'visible'});
 });
+
+require('./release-api-client.cjs')(scenario);
+require('./release-studio-flows.cjs')(scenario);
+require('./release-steering-flows.cjs')(scenario);
+require('./release-import-flows.cjs')(scenario);

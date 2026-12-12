@@ -10,9 +10,12 @@ class WorkbookWorker {
   constructor(url) {
     this.scope = vm.createContext({ArrayBuffer, Uint8Array, DataView, Date});
     this.scope.self = this.scope;
-    this.scope.importScripts = path => vm.runInContext(readFileSync(new URL(path, url), 'utf8'), this.scope);
+    this.scope.importScripts = path => {
+      const dependency = new URL(path, url);
+      vm.runInContext(readFileSync(dependency, 'utf8'), this.scope, {filename:dependency.href});
+    };
     this.scope.postMessage = message => this.onmessage({data: structuredClone(message)});
-    vm.runInContext(readFileSync(url, 'utf8'), this.scope);
+    vm.runInContext(readFileSync(url, 'utf8'), this.scope, {filename:url.href});
   }
 
   postMessage(data) { this.scope.onmessage({data}); }
@@ -55,3 +58,33 @@ test('empty, oversized and non-workbook files produce an input error before crea
   await assert.rejects(openHardpointWorkbook(new Blob([new Uint8Array(8 * 1024 * 1024 + 1)])), /8 MiB/);
   await assert.rejects(openHardpointWorkbook(new Blob(['point,x,y,z'])), /invalid Excel workbook/i);
 });
+
+for (const failure of ['startup error', 'timeout']) {
+  test(`Excel reader reports a worker ${failure} and releases the worker`, async t => {
+    const file = workbookFile();
+    const previous = globalThis.Worker;
+    let started;
+    const posted = new Promise(resolve => { started = resolve; });
+    let stops = 0;
+    globalThis.Worker = class {
+      postMessage() { started(this); }
+      terminate() { stops++; }
+    };
+    t.after(() => { if (previous) globalThis.Worker = previous; else delete globalThis.Worker; });
+    t.mock.timers.enable({apis:['setTimeout']});
+    const opening = openHardpointWorkbook(file);
+    const expected = failure === 'timeout' ? /took too long to read/ : /reader could not open this workbook/;
+    const rejected = assert.rejects(opening, expected);
+    const worker = await posted;
+    if (failure === 'timeout') {
+      t.mock.timers.tick(29999);
+      assert.equal(stops, 0);
+      t.mock.timers.tick(1);
+    } else {
+      worker.onerror();
+    }
+    await rejected;
+    t.mock.timers.tick(30000);
+    assert.equal(stops, 1, 'the completed request has no pending timeout');
+  });
+}
