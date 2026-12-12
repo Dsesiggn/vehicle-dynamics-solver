@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -56,11 +57,12 @@ def check_service(env, output, port, commit):
                 with urlopen(address + path, timeout=10) as response:
                     if response.status != 200 or "no-store" not in response.headers.get("Cache-Control", ""):
                         raise ValueError(f"Unexpected HTTP or cache response on {path}")
-            return execute(["node", "suspension-studio/tests/release-browser.cjs", address], env,
-                           output / "browser.log")
+            return execute(["node", "--test-reporter=tap", "suspension-studio/tests/release-browser.cjs", address],
+                           env, output / "browser.log", "node")
         finally:
             if server.poll() is None:
-                server.terminate()
+                # Uvicorn exits gracefully on SIGINT and the Python entry tracer can flush.
+                server.send_signal(signal.SIGINT)
                 try:
                     server.wait(timeout=15)
                 except subprocess.TimeoutExpired:
@@ -123,6 +125,9 @@ def main():
             {"commit": args.commit, "base": args.base, "checks": checks}, indent=2) + "\n")
 
     check("vendor integrity", check_assets)
+    check("audit regression controls", lambda: execute(
+        [PYTHON, "-m", "unittest", "discover", "-s", "tools/release-audit", "-v"],
+        env, output / "audit-tests.log", "python"))
     check("Python models and API", lambda: execute(
         [*TRACE, "-m", "unittest", "discover", "-s", "backend/tests", "-v"], env,
         output / "python-tests.log", "python"))

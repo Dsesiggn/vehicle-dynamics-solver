@@ -20,7 +20,7 @@ class LegacyGeometry(unittest.TestCase):
         package = ModuleType("plotly")
         package.graph_objects = plots
         with patch.dict(sys.modules, {"plotly": package, "plotly.graph_objects": plots}):
-            model = runpy.run_path(str(Path("FS-CR26.py")), run_name="__main__")
+            model = runpy.run_path(str(Path("FS-CR26.py").resolve()), run_name="__main__")
         plots.Figure.assert_called_once_with()
         figure.show.assert_called_once_with()
         trace_data = [call.args[0] for call in figure.add_trace.call_args_list]

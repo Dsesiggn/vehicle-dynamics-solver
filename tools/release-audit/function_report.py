@@ -10,6 +10,8 @@ import re
 import subprocess
 import sys
 
+from coverage_baseline import compare_baseline
+
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -30,8 +32,10 @@ def source_files():
 
 
 class PythonFunctions(ast.NodeVisitor):
-    def __init__(self, filename):
+    def __init__(self, filename, text):
         self.filename = filename
+        self.source = text.encode("utf-8")
+        self.line_offsets = [0, *(m.end() for m in re.finditer(b"\r\n|\n|\r", self.source))]
         self.rows = []
         self.scope = []
         self.matches = {}
@@ -46,6 +50,10 @@ class PythonFunctions(ast.NodeVisitor):
         start = min([node.lineno] + [n.lineno for n in getattr(node, "decorator_list", [])])
         row = {"file": self.filename, "kind": "function", "name": ".".join([*self.scope, name]),
                "line": start, "column": node.col_offset + 1, "endLine": node.end_lineno, "evidence": []}
+        begin = self.line_offsets[start - 1] + node.col_offset
+        end = self.line_offsets[node.end_lineno - 1] + node.end_col_offset
+        row["contentId"] = hashlib.sha256(b"\0".join([self.filename.encode(), row["name"].encode(),
+                                                     self.source[begin:end]])).hexdigest()
         self.rows.append(row)
         self.matches.setdefault((name, start), []).append((node, row))
         self.scope.append(name)
@@ -109,7 +117,7 @@ def python_evidence(indexes, directory, errors):
     for path in files:
         try:
             document = json.loads(path.read_text())
-            if document.get("format") != 1 or not isinstance(document.get("files"), dict):
+            if not isinstance(document, dict) or document.get("format") != 1 or not isinstance(document.get("files"), dict):
                 raise ValueError("Invalid Python trace format")
             for name, record in document["files"].items():
                 if name not in indexes:
@@ -164,16 +172,23 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--base", help="Previously audited Git revision for a changed-function gate")
+    parser.add_argument("--inventory-for-baseline", action="store_true",
+                        help="Produce evidence for explicit baseline authoring without comparing an existing baseline")
     args = parser.parse_args()
     errors, functions, scripts, indexes = [], [], [], {}
-    files = source_files()
+    try:
+        files = source_files()
+    except (OSError, subprocess.CalledProcessError) as error:
+        errors.append(f"Cannot enumerate release sources: {error}")
+        files = []
     for file in files:
         name = file.as_posix()
         try:
             path = ROOT / file
-            text = path.read_text(encoding="utf-8")
+            # V8 counts UTF-16 offsets in the exact source, including CRLF on disk.
+            text = path.read_bytes().decode("utf-8")
             if file.suffix == ".py":
-                inventory = PythonFunctions(name)
+                inventory = PythonFunctions(name, text)
                 inventory.visit(ast.parse(text, filename=name))
                 module = {"file": name, "kind": "module", "name": "<module>", "line": 1,
                           "endLine": max(1, len(text.splitlines())), "column": 1, "evidence": []}
@@ -214,12 +229,19 @@ def main():
     for row in functions:
         row["status"] = "observed" if row["evidence"] else "unobserved"
     declared = [row for row in functions if row["kind"] == "function"]
+    baseline = {"status": "inventory-only"} if args.inventory_for_baseline else {"status": "unavailable"}
+    if not args.inventory_for_baseline:
+        try:
+            baseline, regressions = compare_baseline(HERE / "coverage-baseline.json", declared)
+            errors.extend(regressions)
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            errors.append(f"Could not check the reviewed function baseline: {error}")
     counts = {"sources": len(files), **totals(declared)}
     areas = {}
     for row in declared:
         area = row["file"].partition("/")[0]
         areas.setdefault(area, []).append(row)
-    report = {"commit": os.environ.get("APP_COMMIT_SHA"), "base": args.base,
+    report = {"commit": os.environ.get("APP_COMMIT_SHA"), "base": args.base, "coverageBaseline": baseline,
               "summary": counts, "areas": {area: totals(rows) for area, rows in areas.items()}, "errors": errors,
               "scope": {"extensions": sorted(EXTENSIONS), "excludedDirectories": sorted(EXCLUDED_DIRS),
                         "exclusions": "Hidden directories, test_* and *.test.* files, vendor and test infrastructure.",

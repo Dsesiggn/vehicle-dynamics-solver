@@ -1,6 +1,7 @@
 // Inventory explicit JS functions in the shipped source, then match precise V8 entry ranges.
 const fs = require('node:fs');
 const path = require('node:path');
+const {createHash} = require('node:crypto');
 const {fileURLToPath} = require('node:url');
 const acorn = require('acorn');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
@@ -35,7 +36,9 @@ function inventory(source) {
       if (parent?.method || parent?.type === 'MethodDefinition' || ['get','set'].includes(parent?.kind)) {
         starts.push(parent.start, parent.key.start);
       }
-      add(node, 'function', String(name), starts);
+      const row = add(node, 'function', String(name), starts);
+      const definition = text.slice(Math.min(...starts), node.end);
+      row.contentId = createHash('sha256').update([file, row.name, definition].join('\0')).digest('hex');
     }
     for (const child of Object.values(node)) {
       if (Array.isArray(child)) {

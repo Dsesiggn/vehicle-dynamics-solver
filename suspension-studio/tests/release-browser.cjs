@@ -22,6 +22,24 @@ function scenario(name, route, exercise) {
     try {
       const page = await context.newPage();
       const errors = [];
+      const result = [];
+      async function collectCoverage() {
+        const scripts = await page.coverage.stopJSCoverage();
+        for (const script of scripts) {
+          if (!script.url.startsWith(origin + '/suspension-studio/')) continue;
+          const pathname = new URL(script.url).pathname;
+          if (pathname.startsWith('/suspension-studio/src/') || pathname.endsWith('.html') ||
+              pathname === '/suspension-studio/') result.push(script);
+        }
+      }
+      async function reload() {
+        if (coverageDir) {
+          // Flush before Chromium destroys the old page's V8 execution context.
+          await collectCoverage();
+          await page.coverage.startJSCoverage({resetOnNavigation: false});
+        }
+        await page.reload();
+      }
       page.on('pageerror', error => errors.push(error.message));
       page.on('response', response => {
         const resource = response.request().resourceType();
@@ -32,17 +50,11 @@ function scenario(name, route, exercise) {
       if (coverageDir) await page.coverage.startJSCoverage({resetOnNavigation: false});
       try {
         await page.goto(origin + route);
-        await exercise(page);
+        await exercise(page, reload);
         assert.deepEqual(errors, [], 'Page errors or failed application requests');
       } finally {
         if (coverageDir) {
-          const scripts = await page.coverage.stopJSCoverage();
-          const result = scripts.filter(script => {
-            if (!script.url.startsWith(origin + '/suspension-studio/')) return false;
-            const pathname = new URL(script.url).pathname;
-            return pathname.startsWith('/suspension-studio/src/') || pathname.endsWith('.html') ||
-              pathname === '/suspension-studio/';
-          });
+          await collectCoverage();
           const file = path.join(coverageDir, name.split(' ')[0] + '.json');
           await fs.writeFile(file, JSON.stringify({result}));
         }
@@ -79,7 +91,7 @@ scenario('engineering reference and turn selection', '/', async page => {
   assert.equal(Number.parseFloat(await page.locator('#outside-value').innerText()), 0);
 });
 
-scenario('editor import, preview and saved library', '/suspension-studio/', async page => {
+scenario('editor import, preview and saved library', '/suspension-studio/', async (page, reload) => {
   await page.locator('html[data-studio-state="ready"]').waitFor();
   const scene = page.locator('#scene');
   const initialDrawing = await scene.evaluate(canvas => canvas.toDataURL());
@@ -102,7 +114,7 @@ scenario('editor import, preview and saved library', '/suspension-studio/', asyn
   await page.locator('#rear-hardpoints-tab').click();
   assert.equal(Number(await foreX.inputValue()), -1450);
   await page.locator('#save').click();
-  await page.reload();
+  await reload();
   await page.locator('#existing-design').click();
   await page.locator('#saved-designs button').filter({hasText:'Release audit fixture'}).click();
   await page.locator('#hardpoints-step').click();

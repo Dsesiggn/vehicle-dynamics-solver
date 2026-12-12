@@ -6,6 +6,10 @@ Every release candidate starts from its Git commit in a clean checkout. GitHub A
 
 Open the candidate's **Studio checks** run. The job summary records the candidate, the comparison revision and the result of each check. The **studio-release-audit** artifact contains the logs, system summary and function inventory. A pull request checks the merged candidate against its base. A push checks the new tip against the previous tip. For a new branch or a manual dispatch the comparison starts at the candidate's first parent. The first commit compares against an empty tree.
 
+The function inventory parses first-party Python and JavaScript, including inline scripts. It records which declared functions were entered and where the evidence came from. Changed functions without entry evidence fail the audit. A separate checked-in baseline detects loss of execution evidence for surviving, previously exercised functions, including when the only changes are to tests. Its starting evidence is the intersection of clean macOS and GitHub Linux runs on commit `779f99b55a650189a664c5201a5be21178d847b4`. The audit never updates that baseline. A deliberate baseline revision requires a reviewed change with the old and new evidence and an explanation of any lost coverage.
+
+Inspect `functions.json` for individual gaps. JavaScript generated at runtime, HTML event attributes, vendored code interiors and exhaustive branch combinations fall outside the function count. A real-browser scenario can exercise a user workflow while leaving individual failure or cancellation paths untested. The independent numerical reference covers one published double-wishbone fixture and its supported travel range. Each additional topology and operating condition needs its own evidence.
+
 | System | Evidence generated for each candidate |
 | --- | --- |
 | Geometry, coordinate frames, vehicle schema and data | Node and Python regression suites cover topology, front/rear origins, older designs, import, serialization, and mirroring. A clean browser exercises an import, a save, and a reload. |

@@ -68,6 +68,13 @@ jobs:
                       print(f"- {'PASS' if result['passed'] else 'FAIL'} · {name} · {result['detail'].splitlines()[0]}", file=out)
               else:
                   print("Setup or checkout failed before a complete audit could run.", file=out)
+              if (root / "functions.json").is_file():
+                  report = json.loads((root / "functions.json").read_text())
+                  print("\n### Function entry evidence\n", file=out)
+                  print("| System | Observed | Unobserved |\n| --- | ---: | ---: |", file=out)
+                  for area, counts in report["areas"].items():
+                      print(f"| {area} | {counts['observed']} | {counts['unobserved']} |", file=out)
+                  print("\nReview unobserved functions and changed behavior in the artifact.", file=out)
           PY
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
