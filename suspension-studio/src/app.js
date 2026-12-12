@@ -26,7 +26,10 @@ const dashboard=createKinematicsDashboard($('kinematics-dashboard'),{
   getDesign:()=>design,
   onSettingsChange:settings=>{design.kinematics=settings;markDirty();update();},
   onInputsEdited:()=>markDirty(),
-  onPoseChange:()=>{$('legacy-motion').open=false;update();},
+  onPoseChange:poses=>{
+    if(poses) $('legacy-motion').open=false;
+    update();
+  },
   onAxleChange:axle=>{active=axle;fields();update();},
 });
 attachHardpointImport({

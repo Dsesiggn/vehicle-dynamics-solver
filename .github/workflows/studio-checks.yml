@@ -1,52 +1,80 @@
 name: Studio checks
 
-on:
-  push:
-    branches: [codex/hybrid-engineering-backend]
-  pull_request:
-  workflow_dispatch:
+on: [push, pull_request, workflow_dispatch]
 
 permissions:
   contents: read
 
-concurrency:
-  group: studio-checks-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   studio:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          clean: true
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14.5'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install pinned Python dependencies
-        run: python -m pip install -r backend/requirements-dev.txt
-      - name: Python models, API, and JavaScript parity
+      - name: Identify the clean candidate and comparison revision
         env:
-          PYTHONPATH: backend
-        run: python -m unittest discover -s backend/tests -v
-      - name: Studio browser-module regression tests
-        run: node --test suspension-studio/tests/*.test.mjs
-      - name: Start the deployment entry point and check its HTTP surface
-        env:
-          APP_COMMIT_SHA: ${{ github.sha }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
-          python run_hybrid.py --host 127.0.0.1 --port 8769 > /tmp/studio-server.log 2>&1 &
-          studio_pid=$!
-          trap 'kill "$studio_pid" 2>/dev/null || true' EXIT
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:8769/api/v1/health > /tmp/studio-health.json; then
-              break
-            fi
-            sleep 1
-          done
-          python -c 'import json, os; health=json.load(open("/tmp/studio-health.json")); assert health["status"] == "ok"; assert health["source_commit"] == os.environ["APP_COMMIT_SHA"]'
-          curl --fail --silent --output /dev/null http://127.0.0.1:8769/suspension-studio/
-          curl --fail --silent --output /dev/null http://127.0.0.1:8769/suspension-studio/steering.html
-          curl --fail --silent --output /dev/null http://127.0.0.1:8769/suspension-studio/src/steering-viewer-3d.js
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          base="${PR_BASE:-$BEFORE}"
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
+            base="$(git rev-parse --verify HEAD^ 2>/dev/null || git hash-object -w -t tree /dev/null)"
+          fi
+          git cat-file -e "$base^{tree}"
+          echo "AUDIT_BASE=$base" >> "$GITHUB_ENV"
+          echo "NODE_PATH=$RUNNER_TEMP/studio-tools/node_modules" >> "$GITHUB_ENV"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/studio-chromium" >> "$GITHUB_ENV"
+          echo "PYTHONDONTWRITEBYTECODE=1" >> "$GITHUB_ENV"
+          echo "PYTHONNOUSERSITE=1" >> "$GITHUB_ENV"
+      - name: Install from pins into empty dependency and browser directories
+        run: |
+          python -m venv "$RUNNER_TEMP/studio-venv"
+          "$RUNNER_TEMP/studio-venv/bin/python" -m pip --isolated install --no-cache-dir -r backend/requirements-dev.txt
+          mkdir "$RUNNER_TEMP/studio-tools"
+          cp tools/release-audit/package{,-lock}.json "$RUNNER_TEMP/studio-tools"
+          npm ci --prefix "$RUNNER_TEMP/studio-tools" --cache "$RUNNER_TEMP/studio-npm" --ignore-scripts --no-audit --no-fund
+          "$NODE_PATH/.bin/playwright-core" install --with-deps chromium
+      - name: Audit every system for this commit
+        run: |
+          "$RUNNER_TEMP/studio-venv/bin/python" tools/release-audit/run.py \
+            --commit "$GITHUB_SHA" --base "$AUDIT_BASE" --output "$RUNNER_TEMP/studio-evidence"
+      - name: Summarize release evidence
+        if: ${{ always() }}
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "studio-evidence"
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              print("## Clean release audit\n", file=out)
+              print(f"Candidate `{os.environ['GITHUB_SHA']}` · comparison `{os.getenv('AUDIT_BASE', 'unavailable')}`\n", file=out)
+              if (root / "summary.json").is_file():
+                  for name, result in json.loads((root / "summary.json").read_text())["checks"].items():
+                      print(f"- {'PASS' if result['passed'] else 'FAIL'} · {name} · {result['detail'].splitlines()[0]}", file=out)
+              else:
+                  print("Setup or checkout failed before a complete audit could run.", file=out)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: studio-release-audit-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/studio-evidence/*.json
+            ${{ runner.temp }}/studio-evidence/*.log
+          if-no-files-found: warn
+          retention-days: 90

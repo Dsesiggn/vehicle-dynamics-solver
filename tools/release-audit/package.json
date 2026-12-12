@@ -1,0 +1,8 @@
+{
+  "name": "studio-release-audit",
+  "private": true,
+  "devDependencies": {
+    "acorn": "8.15.0",
+    "playwright-core": "1.62.1"
+  }
+}
