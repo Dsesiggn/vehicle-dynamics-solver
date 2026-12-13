@@ -59,3 +59,93 @@
 .kinematics-path-status dl{display:grid;grid-template-columns:minmax(0,1fr) auto;max-width:34rem;margin:0}
 .kinematics-path-status dd{font-variant-numeric:tabular-nums}
 .kinematics-path-status .error{color:var(--text);border-inline-start:3px solid #b56043;padding-inline-start:8px}
+
+.kinematics-report {
+  min-width: 0;
+  background: var(--surface, #fff);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.kinematics-report-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+  padding: 18px 20px 0;
+}
+.kinematics-report-toolbar h3 {
+  flex: 1 1 12rem;
+  margin: 0;
+  font-size: 17px;
+  font-weight: 550;
+}
+.kinematics-report-toolbar label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.kinematics-report-toolbar button { font-size: 11px; }
+#kinematics-report-context {
+  margin: 10px 20px 16px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+#kinematics-report-scroll {
+  overflow: auto;
+  max-height: min(34rem, 70vh);
+  border-top: 1px solid var(--border);
+}
+#kinematics-report-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+.kinematics-report table {
+  width: 100%;
+  min-width: 36rem;
+  border-spacing: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.kinematics-report th,
+.kinematics-report td {
+  padding: 9px 16px;
+  font-size: 13px;
+  color: inherit;
+  text-align: start;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+}
+.kinematics-report thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface, #fff);
+  font-size: 12px;
+}
+.kinematics-report [scope=rowgroup] {
+  background: var(--surface-soft, #f7f6f8);
+  font-weight: 600;
+}
+.kinematics-report [scope=row] {
+  width: 36%;
+  background: var(--surface, #fff);
+  font-weight: 550;
+}
+.kinematics-report [scope=row] small,
+.kinematics-report-missing small {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.5;
+  font-weight: 400;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.kinematics-report-unit { width: 10%; white-space: nowrap; }
+#kinematics-report-table td:nth-child(n+3) { width: 27%; }
+.kinematics-report-value { font-weight: 550; }
+.kinematics-report-missing { color: var(--muted); }

@@ -220,3 +220,4 @@ require('./release-api-client.cjs')(scenario);
 require('./release-studio-flows.cjs')(scenario);
 require('./release-steering-flows.cjs')(scenario);
 require('./release-import-flows.cjs')(scenario);
+require('./release-report.cjs')(scenario);

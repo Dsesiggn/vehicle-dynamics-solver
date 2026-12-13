@@ -104,10 +104,10 @@ export function renderKinematicsChart({ id = 'chart', title = '', unit = '', xLa
 }
 
 /** RFC-style CSV quoting; strings that could become spreadsheet formulas stay text. */
-function csvCell(value) {
+export function csvCell(value) {
   if (value === null || value === undefined || typeof value === 'number' && !finite(value)) return '';
   let text = String(value);
-  if (typeof value === 'string' && /^[=+@\-\t\r]/.test(text)) text = `'${text}`;
+  if (typeof value === 'string' && /^(?:\s*[=+@-]|[\t\r\n])/.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 

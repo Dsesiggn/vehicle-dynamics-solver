@@ -154,3 +154,47 @@ family filters and arbitrary channel cross-plots; CSV includes every channel.
 The differences above are deliberate limits, not unreported substitutions.
 Software regression and independent geometric examples do not establish physical
 accuracy or a numerical match to an untested OptimumKinematics release.
+
+## Reading the axle comparison
+
+Select a sweep position and a vehicle side to compare the corresponding front
+and rear corners. For example, the left-side toe row pairs front-left with
+rear-left. Positive toe is inward on each side. A whole-axle quantity such as
+total toe already includes both corners. In roll or steering, selecting the
+other side can change the corner results.
+
+The parallel-wheel-travel section uses a pure heave sweep. Let `b` be prescribed
+upward wheel-center travel in millimeters. For a corner angle `a` in degrees,
+the interval rate in deg/m is `[a(+10 mm) − a(−10 mm)] / 0.020 m`. For
+example, a toe-in change of +0.20° between those endpoints gives +10 deg/m.
+The same calculation for displacement in millimeters uses a denominator of
+20 mm and gives mm/mm. The report requires both endpoints and a valid
+result for the quantity at every reported sample between them. The selected
+position's bump-steer and damper/wheel gains use the solver's local derivatives
+at that position. Curvature in the response can give different local and
+interval rates.
+
+Inward lateral wheel-center displacement is +Y on the left and −Y on the right.
+Rearward displacement is −X on both sides. The tire-support Z travel ratio
+uses the change in solved wheel-center Z as its denominator. Both Z coordinates
+follow SAE +Z down. At a selected pose, the ideal support-point track is
+`Y_support,right − Y_support,left`. Wheel-center track uses the wheel centers.
+
+In a steering sweep, the rig holds wheel-center Z fixed and displaces the rack
+on each steered axle. Roadwheel heading `δ` is positive toward vehicle right.
+For spindle-elevation camber, mechanical trail or caster `Q`, the interval sensitivity is
+`(Q_end − Q_start) / (δ_end − δ_start)`, in deg/deg or mm/deg. At an interior
+sample the bounds are its previous and next rack positions. At the first or
+last sample the bounds are that position and its one adjacent sample. Read the
+rack bounds in millimeters and use the heading change in degrees for the
+denominator. The slope requires a value at every sampled position in the
+interval and a consistent direction of heading change. A heading step of
+1 × 10⁻⁸° or less in magnitude, a reversal between steps, or an angular jump
+of at least 180° leaves that corner's sensitivity unavailable.
+
+Roll-center height is measured upward from the instantaneous mean ideal tire
+support height to the geometric roll center. A force-based roll center would
+require a load-response model. Likewise, a steer change per applied force or
+moment requires a loaded compliance test or model. Spring and tire stiffnesses
+and static wheel loads require separate measurements or validated load inputs.
+A missing result stays unavailable in the comparison and its CSV.
